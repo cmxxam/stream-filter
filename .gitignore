@@ -1,0 +1,26 @@
+# 中间产物与本地环境
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.scratch/
+AGENTS.md
+
+# 模型文件体积大，用 scripts/download_models.py 获取
+models/*.onnx
+models/tokenizer.json
+models/tokenizer_config.json
+models/rl_agent_config.json
+
+# 测试音频由脚本生成或本地提供，不入库
+fixtures/*.aiff
+fixtures/*.wav
+fixtures/*.mp3
+fixtures/*.m4a
+
+# 构建产物
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/

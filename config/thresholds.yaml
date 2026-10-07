@@ -1,0 +1,22 @@
+# 级联过滤阈值。strength 滑块（0-100）控制 density.keep_min 与 topic 置信度门槛
+# 的线性插值；keep_min 的取值范围按中文会议实测的密度分布标定（多数实质内容
+# 落在 2.5-4.5，寒暄闲聊低于 1.5）。高价值与行动项门槛固定，保证检出通道稳定。
+
+base:
+  topic:
+    off_topic_margin: 0.15   # “其他闲聊”概率需高出最优话题多少才算偏离
+  density:
+    high_value: 3.6          # 达到此密度的片段进入高价值通道
+  action:
+    min_confidence: 0.45     # noul 判行动项为真的置信度下限（该原语已知欠报，阈值从宽）
+
+policy:
+  low_confidence_pass: true  # 任意原语置信度低于 bar 时保守放行
+  low_confidence_bar: 0.35
+
+slider:
+  strength_default: 50
+  # strength=0 与 strength=100 时 density.keep_min 的取值范围
+  keep_min_range: [1.5, 4.5]
+  # strength=0 与 strength=100 时 topic 置信度门槛的取值范围
+  topic_conf_range: [0.40, 0.65]

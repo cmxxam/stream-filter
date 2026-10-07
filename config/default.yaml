@@ -1,0 +1,59 @@
+# 全链路默认配置，路径相对仓库根目录；各平台可用 config/platform/ 下的同名键覆盖
+
+asr:
+  model: small          # whisper 型号: tiny/base/small/medium
+  language: zh
+  backend: auto         # auto 在 macOS 上选 MLX，其余走 faster-whisper
+  init_prompt: "以下是一场软件开发组会的转写，术语包括：流式、分片器、语义、推理延迟、温度校准、微调、模型权重、摘要、行动项。"
+  sample_rate: 16000
+  chunk_ms: 100         # 送入 ASR 的音频分片长度
+  file_realtime: false  # 文件模式下 false 表示按最快速度转写，不模拟实时
+
+segmenter:
+  min_chars: 6          # 短于此长度的片段继续留在缓冲区
+  max_chars: 140        # 长于此长度强制成句
+  tail_wait_ms: 1500    # 迟迟等不到句读时，静默这么久后放行
+  coherence_threshold: 0.10  # 与上一片段的连贯性低于该值时优先切分
+
+decision:
+  runtime: onnx
+  variant: fp16            # fp16: mizchi 导出（动态序列，parity 验证）；int8: Sharjeelbaig 导出（图定长 1024，M1 上明显慢）
+  model_path: models/fp16/model.onnx
+  tokenizer_path: models/fp16/tokenizer.json
+  config_path: models/fp16/rl_agent_config.json
+  max_len: 1024         # 缺省用 rl_agent_config.json 里的值，此处可覆盖
+  head_max_len: 256
+  batch_size: 8
+
+filter:
+  fast_buffer_lines: 200   # UI 转写流保留的行数
+  slow_flush_sentences: 12 # 攒够多少个保留句触发一次摘要
+  slow_flush_seconds: 45   # 或距上次摘要超过该秒数
+  history_tokens: 2400     # 送入 LLM 的历史正文字符预算
+
+llm:
+  provider: api            # api 走 OpenAI 兼容接口，ollama 走本地
+  api:
+    base_url_env: OPENAI_BASE_URL
+    api_key_env: OPENAI_API_KEY
+    model: gpt-4o-mini
+    timeout_s: 60
+  ollama:
+    host: http://127.0.0.1:11434
+    model: qwen2.5:7b
+    timeout_s: 120
+  summary_max_chars: 1200
+
+session:
+  topics:
+    技术方案: 讨论系统设计、架构、技术选型、接口与实现细节
+    项目进度: 任务状态、时间节点、里程碑、分工与风险
+    问题排查: 遇到的故障、阻塞点、原因分析与解决方案
+    学习内容: 课程或讲解中的知识点、概念、公式与结论
+
+service:
+  host: 127.0.0.1
+  port: 8300
+
+pet:
+  idle_back_s: 20        # 决策静默超过该秒数回到空闲态
