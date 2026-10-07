@@ -37,11 +37,12 @@ stream-filter/
 
 ## 快速开始
 
-需要 Python 3.11-3.13。macOS 上建议先装好 libsndfile（`brew install libsndfile`）。
+需要 Python 3.11-3.13；音频读取依赖系统 libsndfile（macOS 可通过 Homebrew 安装
+libsndfile，Ubuntu 安装 libsndfile1）。
 
 ```bash
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
 .venv/bin/python scripts/download_models.py            # 决策模型（默认 fp16，约 617MB）
 ```
 
@@ -59,7 +60,7 @@ export OPENAI_API_KEY=sk-...
 # 终端 demo：对音频文件跑完整链路，逐段输出判定
 .venv/bin/python -m stream_filter.cli fixtures/meeting.aiff
 
-# Web 界面 + 桌宠：浏览器打开 http://127.0.0.1:8300
+# Web 界面：浏览器打开 http://127.0.0.1:8300
 .venv/bin/python scripts/serve.py
 ```
 
