@@ -12,7 +12,7 @@ asr:
 segmenter:
   min_chars: 6          # 短于此长度的片段继续留在缓冲区
   max_chars: 140        # 长于此长度强制成句
-  tail_wait_ms: 1500    # 迟迟等不到句读时，静默这么久后放行
+  tail_wait_ms: 3000    # 迟迟等不到句读时，静默这么久后放行；需长于 ASR 的输出间隔，否则句子会被拦腰截断
   coherence_threshold: 0.10  # 与上一片段的连贯性低于该值时优先切分
 
 decision:

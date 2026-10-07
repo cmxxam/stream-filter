@@ -116,35 +116,38 @@ class CascadeRouter:
                     best_topic_prob=best_topic_prob,
                 )
 
+        # 话题偏离先判：明显闲聊直接过滤（闲聊里的“有空去试试”一类推荐话
+        # 会被 noul 误读成行动项，必须先挡掉）
+        label = "normal"
+        action_item = False
+        reported_topic = best_topic
         if (
             chat_prob >= best_topic_prob + self.base["topic"]["off_topic_margin"]
             and chat_prob >= effective["topic_min_confidence"]
         ):
             reasons.append(f"话题偏离：闲聊概率 {chat_prob:.2f} 高于最优话题 {best_topic_prob:.2f}")
             label = "filtered"
+            reported_topic = CHAT_OPTION
+        elif action_prob >= self.base["action"]["min_confidence"]:
+            # 行动项先于密度：noul 已知欠报，漏掉行动项的代价远大于多留一句话，
+            # 只要不在明显闲聊语境就升格
+            reasons.append(f"检出行动项（P={action_prob:.2f}）")
+            label = "high_value"
+            action_item = True
         elif density < effective["keep_min"]:
             reasons.append(
                 "信息密度 {:.1f} 低于保留阈值 {:.1f}".format(density, effective["keep_min"])
             )
             label = "filtered"
-        else:
-            label = "normal"
-
-        action_item = False
-        if label != "filtered":
-            if action_prob >= self.base["action"]["min_confidence"]:
-                action_item = True
-                reasons.append(f"检出行动项（P={action_prob:.2f}）")
-                label = "high_value"
-            elif density >= effective["high_value"]:
-                reasons.append(
-                    "信息密度 {:.1f} 达到高价值阈值 {:.1f}".format(density, effective["high_value"])
-                )
-                label = "high_value"
+        elif density >= effective["high_value"]:
+            reasons.append(
+                "信息密度 {:.1f} 达到高价值阈值 {:.1f}".format(density, effective["high_value"])
+            )
+            label = "high_value"
 
         return self._pack(
             label,
-            best_topic,
+            reported_topic,
             density,
             action_prob,
             action_item,

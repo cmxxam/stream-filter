@@ -21,10 +21,13 @@ class BufferManager:
         self._last_feed = time.monotonic()
 
     def feed(self, text: str) -> list[str]:
-        """送入一段 final 文本，返回此刻已完整的新语义单元。"""
+        """送入一段 final 文本，返回此刻已完整的新语义单元。
+
+        前导逗号属于上一句的收尾分隔，拼进新句只会干扰决策，直接剥掉。
+        """
         if not text.strip():
             return []
-        self._pending += text.strip()
+        self._pending += text.strip().lstrip("，,、；; ")
         self._last_feed = time.monotonic()
 
         parts = split_sentences(self._pending)

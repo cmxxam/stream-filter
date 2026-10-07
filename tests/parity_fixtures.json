@@ -1,0 +1,310 @@
+[
+ {
+  "state": {
+   "body": "接口延迟实测十五毫秒，比上一版降了一半。"
+  },
+  "question": {
+   "t": "choice",
+   "ins": "这段话属于哪个话题？",
+   "crit": {
+    "技术": "技术内容",
+    "进度": "进度内容",
+    "其他闲聊": "无关闲聊"
+   }
+  },
+  "answer": "技术",
+  "probabilities": [
+   0.9673,
+   0.0302,
+   0.0025
+  ]
+ },
+ {
+  "state": {
+   "body": "接口延迟实测十五毫秒，比上一版降了一半。"
+  },
+  "question": {
+   "t": "choice",
+   "ins": "哪个团队处理？",
+   "crit": {
+    "billing": "invoices and refunds",
+    "technical": "bugs",
+    "sales": "pricing"
+   }
+  },
+  "answer": "technical",
+  "probabilities": [
+   0.0003,
+   0.9987,
+   0.001
+  ]
+ },
+ {
+  "state": {
+   "body": "接口延迟实测十五毫秒，比上一版降了一半。"
+  },
+  "question": {
+   "t": "score",
+   "ins": "评估信息密度。",
+   "crit": [
+    "无信息",
+    "一般",
+    "有数字",
+    "关键结论"
+   ]
+  },
+  "answer": 1.7319,
+  "probabilities": [
+   0.0326,
+   0.4793,
+   0.2118,
+   0.2763
+  ]
+ },
+ {
+  "state": {
+   "body": "接口延迟实测十五毫秒，比上一版降了一半。"
+  },
+  "question": {
+   "t": "noul",
+   "ins": "是否包含需要执行的事项。",
+   "crit": null
+  },
+  "answer": 0.2107,
+  "probabilities": [
+   0.7893,
+   0.2107
+  ]
+ },
+ {
+  "state": {
+   "body": "The refund for invoice 4411 was charged twice, please process today."
+  },
+  "question": {
+   "t": "choice",
+   "ins": "这段话属于哪个话题？",
+   "crit": {
+    "技术": "技术内容",
+    "进度": "进度内容",
+    "其他闲聊": "无关闲聊"
+   }
+  },
+  "answer": "进度",
+  "probabilities": [
+   0.0075,
+   0.9645,
+   0.028
+  ]
+ },
+ {
+  "state": {
+   "body": "The refund for invoice 4411 was charged twice, please process today."
+  },
+  "question": {
+   "t": "choice",
+   "ins": "哪个团队处理？",
+   "crit": {
+    "billing": "invoices and refunds",
+    "technical": "bugs",
+    "sales": "pricing"
+   }
+  },
+  "answer": "billing",
+  "probabilities": [
+   1.0,
+   0.0,
+   0.0
+  ]
+ },
+ {
+  "state": {
+   "body": "The refund for invoice 4411 was charged twice, please process today."
+  },
+  "question": {
+   "t": "score",
+   "ins": "评估信息密度。",
+   "crit": [
+    "无信息",
+    "一般",
+    "有数字",
+    "关键结论"
+   ]
+  },
+  "answer": 1.8798,
+  "probabilities": [
+   0.0632,
+   0.3746,
+   0.1815,
+   0.3807
+  ]
+ },
+ {
+  "state": {
+   "body": "The refund for invoice 4411 was charged twice, please process today."
+  },
+  "question": {
+   "t": "noul",
+   "ins": "是否包含需要执行的事项。",
+   "crit": null
+  },
+  "answer": 0.041,
+  "probabilities": [
+   0.959,
+   0.041
+  ]
+ },
+ {
+  "state": {
+   "body": "昨天食堂的麻辣香锅真好吃。"
+  },
+  "question": {
+   "t": "choice",
+   "ins": "这段话属于哪个话题？",
+   "crit": {
+    "技术": "技术内容",
+    "进度": "进度内容",
+    "其他闲聊": "无关闲聊"
+   }
+  },
+  "answer": "其他闲聊",
+  "probabilities": [
+   0.0116,
+   0.0471,
+   0.9413
+  ]
+ },
+ {
+  "state": {
+   "body": "昨天食堂的麻辣香锅真好吃。"
+  },
+  "question": {
+   "t": "choice",
+   "ins": "哪个团队处理？",
+   "crit": {
+    "billing": "invoices and refunds",
+    "technical": "bugs",
+    "sales": "pricing"
+   }
+  },
+  "answer": "sales",
+  "probabilities": [
+   0.1422,
+   0.0153,
+   0.8425
+  ]
+ },
+ {
+  "state": {
+   "body": "昨天食堂的麻辣香锅真好吃。"
+  },
+  "question": {
+   "t": "score",
+   "ins": "评估信息密度。",
+   "crit": [
+    "无信息",
+    "一般",
+    "有数字",
+    "关键结论"
+   ]
+  },
+  "answer": 1.0178,
+  "probabilities": [
+   0.1932,
+   0.6352,
+   0.1322,
+   0.0394
+  ]
+ },
+ {
+  "state": {
+   "body": "昨天食堂的麻辣香锅真好吃。"
+  },
+  "question": {
+   "t": "noul",
+   "ins": "是否包含需要执行的事项。",
+   "crit": null
+  },
+  "answer": 0.0,
+  "probabilities": [
+   1.0,
+   0.0
+  ]
+ },
+ {
+  "state": {
+   "body": "周五之前把标注数据整理到五百条。"
+  },
+  "question": {
+   "t": "choice",
+   "ins": "这段话属于哪个话题？",
+   "crit": {
+    "技术": "技术内容",
+    "进度": "进度内容",
+    "其他闲聊": "无关闲聊"
+   }
+  },
+  "answer": "进度",
+  "probabilities": [
+   0.0217,
+   0.521,
+   0.4573
+  ]
+ },
+ {
+  "state": {
+   "body": "周五之前把标注数据整理到五百条。"
+  },
+  "question": {
+   "t": "choice",
+   "ins": "哪个团队处理？",
+   "crit": {
+    "billing": "invoices and refunds",
+    "technical": "bugs",
+    "sales": "pricing"
+   }
+  },
+  "answer": "billing",
+  "probabilities": [
+   0.8746,
+   0.0317,
+   0.0937
+  ]
+ },
+ {
+  "state": {
+   "body": "周五之前把标注数据整理到五百条。"
+  },
+  "question": {
+   "t": "score",
+   "ins": "评估信息密度。",
+   "crit": [
+    "无信息",
+    "一般",
+    "有数字",
+    "关键结论"
+   ]
+  },
+  "answer": 1.1302,
+  "probabilities": [
+   0.153,
+   0.5954,
+   0.2201,
+   0.0315
+  ]
+ },
+ {
+  "state": {
+   "body": "周五之前把标注数据整理到五百条。"
+  },
+  "question": {
+   "t": "noul",
+   "ins": "是否包含需要执行的事项。",
+   "crit": null
+  },
+  "answer": 0.0008,
+  "probabilities": [
+   0.9992,
+   0.0008
+  ]
+ }
+]

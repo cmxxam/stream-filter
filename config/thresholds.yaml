@@ -17,6 +17,6 @@ policy:
 slider:
   strength_default: 50
   # strength=0 与 strength=100 时 density.keep_min 的取值范围
-  keep_min_range: [1.5, 4.5]
+  keep_min_range: [1.0, 4.0]
   # strength=0 与 strength=100 时 topic 置信度门槛的取值范围
   topic_conf_range: [0.40, 0.65]

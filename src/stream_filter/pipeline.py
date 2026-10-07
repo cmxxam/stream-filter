@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 import uuid
 
@@ -94,6 +95,11 @@ class FilterPipeline:
             text = await self._decision_queue.get()
             try:
                 await self._decide(text)
+            except Exception as exc:
+                # 单段失败不能杀死 worker——那会让 drain() 永久挂起、整场会话停摆。
+                # 错误显式广播给 UI，推理侧的栈走日志。
+                logging.exception("片段决策失败：%s", text[:50])
+                self.bus.publish({"type": "decision_error", "text": text, "error": str(exc)})
             finally:
                 self._decision_queue.task_done()
 
