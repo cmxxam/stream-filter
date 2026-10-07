@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stream-filter · 实时语义过滤</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">stream-filter</div>
+    <div class="conn" id="conn">连接中…</div>
+    <div class="spacer"></div>
+    <button id="btn-mic">开始麦克风</button>
+    <button id="btn-file">播放音频文件</button>
+    <input type="text" id="file-path" placeholder="音频路径，如 fixtures/meeting.aiff" size="34">
+    <button id="btn-pet">弹出桌宠</button>
+  </header>
+
+  <main>
+    <section class="left">
+      <div class="panel-head">
+        <h2>实时转写</h2>
+        <span class="partial-hint" id="partial"></span>
+      </div>
+      <div id="transcript" class="scroll"></div>
+      <div class="panel-head log-head">
+        <h2>决策日志</h2>
+        <label><input type="checkbox" id="show-filtered" checked> 显示被过滤句</label>
+      </div>
+      <div id="decision-log" class="scroll small"></div>
+    </section>
+
+    <section class="right">
+      <div class="card">
+        <h2>结构化摘要</h2>
+        <div id="summary" class="scroll small summary"><span class="dim">等待足够内容后生成…</span></div>
+      </div>
+      <div class="card">
+        <h2>话题</h2>
+        <div id="current-topic" class="current-topic">—</div>
+        <div id="topics" class="topics"></div>
+        <form id="topic-form">
+          <input type="text" id="topic-name" placeholder="话题名" size="10" required>
+          <input type="text" id="topic-desc" placeholder="话题描述" size="16" required>
+          <button type="submit">添加</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>统计</h2>
+        <div id="stats" class="stats"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <label for="strength">过滤强度</label>
+    <input type="range" id="strength" min="0" max="100" value="50">
+    <span id="strength-value">50</span>
+    <div class="spacer"></div>
+    <span id="latency" title="最近一次三原语推理耗时">— ms</span>
+    <span id="reduction" title="LLM 输入字符压缩比例">—</span>
+  </footer>
+
+  <div id="pet-dock"></div>
+</div>
+<script src="/static/pet.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
