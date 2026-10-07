@@ -8,7 +8,7 @@ flowchart LR
     B -->|累积行的新增后缀| C[语义分片器<br/>句边界 + 连贯性 + 缓冲重组]
     C -->|完整语义单元| D[Laya 决策层<br/>choice + score + noul]
     D --> E[级联过滤<br/>阈值策略 + 滑块]
-    E -->|filtered + 理由| F1[UI 转写流 / 桌宠]
+    E -->|filtered + 理由| F1[UI 转写流标注]
     E -->|保留句| G[快缓冲：UI 实时]
     E -->|保留句| H[慢缓冲：攒批]
     H -->|条数 / 时间 / 话题切换| I[LLM 摘要<br/>API 或 Ollama]
@@ -54,8 +54,8 @@ M1 8GB 上约 1s/题。优先级依次为：MLX 原生路径（Apple Silicon，�
 ## 服务与界面
 
 FastAPI 单进程承载三件事：`/ws/audio` 接收浏览器麦克风 PCM（int16/16kHz/单声道）、
-`/events` SSE 广播决策与状态事件（桌宠独立窗口复用同一通道）、REST 控制接口
-（滑块、话题、文件转写）。事件协议见 docs/api.md。
+`/events` SSE 广播决策与状态事件、REST 控制接口（滑块、话题、文件转写）。
+事件协议见 docs/api.md。
 
 事件总线为进程内 `asyncio.Queue` 广播，带 500 条历史回放，新订阅方（如刷新页面）
 能拿到之前的决策流。决策推理通过 `asyncio.to_thread` 下放线程池，事件循环只做编排。

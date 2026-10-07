@@ -6,7 +6,7 @@
   const partial = $("partial");
   const summary = $("summary");
   const conn = $("conn");
-  const stats = window.streamFilterStats = { segments: 0, filtered: 0, high_value: 0, char_reduction: null };
+  const stats = { segments: 0, filtered: 0, high_value: 0, char_reduction: null };
   let currentTopic = "";
 
   function fmtPct(x) { return Math.round(x * 100) + "%"; }
@@ -33,11 +33,8 @@
         partial.textContent = "… " + event.text;
         break;
       case "decision":
-        onDecision(event);
-        break;
-      case "pet_state":
-        window.streamFilterPet && window.streamFilterPet.setState(event.state);
         partial.textContent = "";
+        onDecision(event);
         break;
       case "summary":
         onSummary(event);
@@ -186,10 +183,6 @@
     }).then((r) => r.json()).then((resp) => {
       if (resp.error) conn.textContent = resp.error;
     });
-  });
-
-  $("btn-pet").addEventListener("click", () => {
-    window.open("/pet", "_blank", "width=200,height=220");
   });
 
   // ---------- 麦克风 ----------

@@ -14,7 +14,7 @@ from stream_filter.state.topic_tracker import TopicTracker
 
 
 class EventBus:
-    """进程内事件总线：UI WebSocket 与桌宠 SSE 各自订阅，事件快照不积压。"""
+    """进程内事件总线：界面订阅事件流，带历史回放，新订阅方不丢上下文。"""
 
     def __init__(self, history: int = 500):
         self._subscribers: set[asyncio.Queue] = set()
@@ -45,7 +45,7 @@ class EventBus:
 
 
 class FilterPipeline:
-    """全链路编排：ASR 事件进，UI/桌宠事件出。
+    """全链路编排：ASR 事件进，界面事件出。
 
     三个原语的推理在线程池里跑（onnxruntime 是同步调用），不阻塞事件循环。
     """
@@ -74,7 +74,6 @@ class FilterPipeline:
         self.session = SessionState(session_id=uuid.uuid4().hex[:12], started_at=time.time())
         self.bus = EventBus()
         self._summarizing = False
-        self._last_pet_state = ""
         self._timer_task: asyncio.Task | None = None
         # 决策与 ASR 摄入解耦：推理耗时不阻塞转写流，避免长尾静默误触分片器超时
         self._decision_queue: asyncio.Queue[str] = asyncio.Queue()
@@ -110,13 +109,11 @@ class FilterPipeline:
     async def push_asr_event(self, event) -> None:
         if event.kind == "partial":
             self.bus.publish({"type": "partial", "text": event.text})
-            self._pet_state("listening")
             return
         for text in self.segmenter.feed(event.text):
             self._decision_queue.put_nowait(text)
 
     async def _decide(self, text: str) -> None:
-        self._pet_state("filtering")
         effective = self.policy.effective()
         decision = await asyncio.to_thread(self.router.decide, text, self.tracker.topics, effective)
         now = time.time()
@@ -139,13 +136,6 @@ class FilterPipeline:
         )
         if switch:
             self.bus.publish({"type": switch.pop("event"), **switch})
-
-        if decision.label == "filtered":
-            self._pet_state("noise")
-        elif decision.label == "high_value":
-            self._pet_state("detected")
-        else:
-            self._pet_state("listening")
 
         if decision.label != "filtered":
             kept = KeptSegment(
@@ -184,21 +174,12 @@ class FilterPipeline:
             self._summarizing = False
 
     async def _timer_loop(self) -> None:
-        idle_back = self.config.get("pet", {}).get("idle_back_s", 20)
         while True:
             await asyncio.sleep(0.25)
             for text in self.segmenter.flush_expired():
                 self._decision_queue.put_nowait(text)
             if self.slow.due():
                 await self._summarize()
-            quiet = time.time() - max(self.session.last_decision_at, self.session.started_at)
-            if quiet >= idle_back and self._last_pet_state not in ("", "idle"):
-                self._pet_state("idle")
-
-    def _pet_state(self, state: str) -> None:
-        if state != self._last_pet_state:
-            self._last_pet_state = state
-            self.bus.publish({"type": "pet_state", "state": state})
 
     def set_strength(self, strength: int) -> dict:
         self.policy.set_strength(strength)

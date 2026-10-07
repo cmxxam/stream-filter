@@ -42,7 +42,6 @@
 | type | 字段 | 说明 |
 |---|---|---|
 | partial | text | ASR 未稳定的中间文本 |
-| pet_state | state | idle / listening / filtering / detected / noise |
 | summary | summary, covered, stats | 摘要文本、覆盖的 seq 列表、会话统计 |
 | summary_error | error | 摘要层失败原因（主链路不受影响） |
 | topic_switch | from, to | 话题确认切换 |

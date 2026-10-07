@@ -54,6 +54,3 @@ session:
 service:
   host: 127.0.0.1
   port: 8300
-
-pet:
-  idle_back_s: 20        # 决策静默超过该秒数回到空闲态

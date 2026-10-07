@@ -33,8 +33,6 @@ async def run(path: str, realtime: bool) -> None:
             )
         elif event["type"] == "topic_switch":
             print("\033[36m—— 话题切换：{} -> {} ——\033[0m".format(event["from"], event["to"]))
-        elif event["type"] == "pet_state":
-            pass
 
     queue = pipeline.bus.subscribe()
 

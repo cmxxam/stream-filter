@@ -57,10 +57,6 @@ def create_app(config: dict | None = None) -> FastAPI:
     async def index():
         return FileResponse(STATIC_DIR / "index.html")
 
-    @app.get("/pet")
-    async def pet_page():
-        return FileResponse(STATIC_DIR / "pet.html")
-
     @app.websocket("/ws/audio")
     async def ws_audio(ws: WebSocket):
         await ws.accept()
