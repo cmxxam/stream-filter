@@ -1,4 +1,5 @@
 // 主界面：SSE 消费决策/摘要/状态事件，麦克风走 WebSocket 推 PCM
+import { createSourceView } from "./summary-sources.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const transcript = $("transcript");
@@ -119,33 +120,49 @@
       stats.char_reduction = event.stats.char_reduction;
       $("reduction").textContent = "输入压缩 " + fmtPct(event.stats.char_reduction);
     }
-    let html = "";
     if (Array.isArray(event.items)) {
-      html += '<div class="section"><b>【要点】</b></div>';
-      for (const item of event.items) {
-        html += '<div class="section">· ' + esc(item.content) +
-          ' <span class="dim">来源 ' + item.source_seqs.join(",") + "</span></div>";
+      summary.replaceChildren();
+      function heading(text) {
+        const title = document.createElement("div");
+        title.className = "section";
+        const label = document.createElement("b");
+        label.textContent = text;
+        title.appendChild(label);
+        summary.appendChild(title);
       }
-      html += '<div class="section"><b>【行动项】</b></div>';
+      function entry(text, seqs) {
+        const row = document.createElement("div");
+        row.className = "section";
+        row.textContent = "· " + text;
+        row.appendChild(createSourceView(event.session_id, seqs));
+        summary.appendChild(row);
+      }
+      heading("【要点】");
+      for (const item of event.items) {
+        entry(item.content, item.source_seqs);
+      }
+      heading("【行动项】");
       if (!event.actions || !event.actions.length) {
-        html += '<div class="section dim">无</div>';
+        const empty = document.createElement("div");
+        empty.className = "section dim";
+        empty.textContent = "无";
+        summary.appendChild(empty);
       }
       for (const action of event.actions || []) {
-        const owner = action.owner ? esc(action.owner) : "未说明";
-        const deadline = action.deadline ? esc(action.deadline) : "未说明";
-        html += '<div class="section">· ' + esc(action.content) +
-          '｜负责人 ' + owner + "｜期限 " + deadline +
-          ' <span class="dim">来源 ' + action.source_seqs.join(",") + "</span></div>';
+        const owner = action.owner || "未说明";
+        const deadline = action.deadline || "未说明";
+        entry(action.content + "｜负责人 " + owner + "｜期限 " + deadline, action.source_seqs);
       }
-    } else {
-      for (const block of event.summary.split(/(?=【)/)) {
-        const trimmed = block.trim();
-        if (!trimmed) continue;
-        if (trimmed.startsWith("【")) {
-          html += '<div class="section"><b>' + esc(trimmed) + "</b></div>';
-        } else {
-          html += '<div class="section">' + esc(trimmed) + "</div>";
-        }
+      return;
+    }
+    let html = "";
+    for (const block of event.summary.split(/(?=【)/)) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith("【")) {
+        html += '<div class="section"><b>' + esc(trimmed) + "</b></div>";
+      } else {
+        html += '<div class="section">' + esc(trimmed) + "</div>";
       }
     }
     summary.innerHTML = html || '<span class="dim">（空摘要）</span>';

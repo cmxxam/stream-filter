@@ -69,7 +69,7 @@ flowchart LR
 | 事件续传 | 已实现 | SSE/WebSocket 补发内存保留事件，历史缺失明确提示 |
 | 系统声音捕获 | 待开发 | A 负责 macOS，B 负责 Windows，Linux 等待验收环境 |
 | 手机排版、PWA | 待开发与实机验收 | 配对后的现有页面可访问，完整手机交互归 T004 |
-| 摘要逐条来源 | 协议与查询已接入，真实模型待验收 | T003 为每条要点和行动项关联原句，按实际输入记录 covered |
+| 摘要逐条来源 | 协议、查询与原句查看已接入，真实模型待验收 | 要点和行动项可展开原句，按会话编号查询并提示来源或配对失效 |
 | 收藏、会话历史、账号 | 待开发 | T005/T010 实现 SQLite 保存、历史、导出和账号隔离 |
 
 实时浏览器界面已存在；持续跟上真实会议的速度、手机后台行为和摘要质量
@@ -242,6 +242,7 @@ GET `/events` 与 `/ws/events` 消费事件，`/ws/audio` 接收 PCM，REST 提�
 ## 测试与复现
 
 ```bash
+python -m playwright install chromium --only-shell
 python -m ruff check src tests scripts
 python -m ruff format --check src tests scripts
 python -m pytest tests/ -m "not models"
@@ -250,6 +251,7 @@ python -m pytest tests/
 
 模型级测试需要已下载的 `models/fp16/`；缺少模型时部分测试会跳过。
 真实局域网配对测试需要已连接的 IPv4 局域网接口及允许本机监听端口。
+来源查看测试使用 Chromium 和实际 HTTP 服务，覆盖原句展开、文本转义及配对撤销。
 当前固定 ONNX 基准只读，不会在测试期间生成预期答案。
 测试覆盖分片、阈值、话题、文件幅值、模型回归、错误传播、事件续传及真实 HTTP/SSE/WebSocket。
 完整测试通过仍需结合实际会议、手机和摘要评测判断产品能力。
@@ -260,7 +262,7 @@ python -m pytest tests/
 - 当前 ONNX 逐题推理，历史回放有长尾；模型输出概率也不保证识别所有行动项。
 - ASR 错字与碎片会影响过滤结果，低置信度保留会同时保留部分闲聊。
 - 文件转写异常路径已有资源清理；真实播放中断和摘要服务断网的时序仍待专项验收。
-- 系统捕获、摘要逐条来源、收藏、SQLite、账号和完整 PWA 按任务书继续开发。
+- 系统捕获、真实摘要来源忠实度、收藏、SQLite、账号和完整 PWA 按任务书继续开发。
 - API 摘要会发送筛选后的文本到配置的服务；选择本机 Ollama 时摘要在本机执行。
 
 本机处理入口在加载推理模块前设置 `ORT_DISABLE_TELEMETRY=1`，依照
