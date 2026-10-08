@@ -50,11 +50,11 @@ def test_flush_expired_releases_pending():
     assert manager.pending == ""
 
 
-def test_flush_expired_drops_tiny_remnant():
+def test_flush_expired_preserves_tiny_remnant():
     manager = make_manager(tail_wait_ms=50, min_chars=6)
     manager.feed("好的")
     import time
 
     time.sleep(0.08)
-    assert manager.flush_expired() == []
+    assert manager.flush_expired() == ["好的"]
     assert manager.pending == ""

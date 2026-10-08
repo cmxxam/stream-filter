@@ -88,6 +88,11 @@ def main():
     shutil.copytree(
         BUILD / "runtime/StreamFilterRuntime", resources / "Runtime", dirs_exist_ok=True
     )
+    shutil.copytree(
+        ROOT / "src/stream_filter/server/static",
+        resources / "Runtime/_internal/stream_filter/server/static",
+        dirs_exist_ok=True,
+    )
     temp = BUILD / "compiler-temp"
     temp.mkdir(exist_ok=True)
     environment = {

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -37,6 +38,9 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
     file_asr = FileTranscriber(config["asr"])
     file_tasks: set[asyncio.Task] = set()
     audio_lock = asyncio.Lock()
+    media_path: Path | None = None
+    media_files: dict[str, Path] = {}
+    current_media_id: str | None = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -153,6 +157,7 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
 
     @app.post("/api/file")
     async def play_file(body: dict):
+        nonlocal media_path, current_media_id
         if file_tasks or audio_lock.locked():
             raise HTTPException(status_code=409, detail="正在处理音频，请等待完成或停止当前转写")
         path = Path(body["path"])
@@ -160,9 +165,13 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
             path = REPO_ROOT / path
         if not path.exists():
             raise HTTPException(status_code=404, detail="音频文件不存在")
+        media_path = path
+        current_media_id = uuid.uuid4().hex
+        media_id = current_media_id
+        media_files[media_id] = path
 
         async def run():
-            pipeline.bus.publish({"type": "file_started", "name": path.name})
+            pipeline.bus.publish({"type": "file_started", "name": path.name, "media_id": media_id})
             async for segments, offset, processed, duration in file_asr.chunks(str(path)):
                 for segment in segments:
                     await pipeline.push_asr_event(
@@ -171,6 +180,8 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
                             text=segment["text"],
                             start=offset + segment["start"],
                             end=offset + segment["end"],
+                            final_sentence=True,
+                            media_id=media_id,
                         )
                     )
                 await pipeline.finish_input()
@@ -216,6 +227,22 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
     async def state():
         return pipeline.state()
 
+    @app.get("/api/transcript")
+    async def transcript():
+        return {
+            "session_id": pipeline.session.session_id,
+            "sentences": pipeline.transcript(),
+            "media_id": current_media_id,
+            "name": media_path.name if media_path else None,
+        }
+
+    @app.get("/api/audio/media")
+    async def media(media_id: str | None = None):
+        path = media_files.get(media_id or current_media_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="尚未导入录音")
+        return FileResponse(path)
+
     @app.get("/api/export")
     async def export():
         lines = ["# 转写与过滤记录", "", "## 保留原文", ""]
@@ -224,11 +251,10 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
                 action = " · 任务" if record.decision.action_item else ""
                 lines.append(f"- [{record.seq}{action}] {record.text}")
         lines.extend(["", "## 完整转写", ""])
-        for record in pipeline.session.segments:
-            label = "过滤" if record.decision.label == "filtered" else "保留"
-            if record.decision.action_item:
-                label += " · 任务"
-            lines.append(f"- [{record.seq} · {label}] {record.text}")
+        for sentence in pipeline.transcript():
+            start = sentence["start"]
+            timestamp = f"{int(start // 60):02}:{start % 60:05.2f}" if start is not None else "直播"
+            lines.append(f"- [{sentence['source_id']} · {timestamp}] {sentence['text']}")
         return Response(
             "\n".join(lines),
             media_type="text/markdown",

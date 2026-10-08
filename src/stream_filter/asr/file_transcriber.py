@@ -7,6 +7,8 @@ from faster_whisper import WhisperModel
 from opencc import OpenCC
 from scipy.signal import resample_poly
 
+from stream_filter.segmenter.sentence_boundary import has_sentence_ending
+
 
 class FileTranscriber:
     def __init__(self, config: dict):
@@ -24,19 +26,35 @@ class FileTranscriber:
                 local_files_only=True,
             )
         segments, _ = self.model.transcribe(
-            audio, language=self.config.get("language", "zh"), vad_filter=True, beam_size=5
+            audio,
+            language=self.config.get("language", "zh"),
+            vad_filter=True,
+            beam_size=5,
+            word_timestamps=True,
         )
-        return [
-            {
-                "text": self.converter.convert(segment.text.strip()),
-                "start": segment.start,
-                "end": segment.end,
-            }
-            for segment in segments
-            if segment.text.strip()
-        ]
+        sentences = []
+        text = ""
+        start = end = None
+        for segment in segments:
+            if segment.text.strip() and not segment.words:
+                raise RuntimeError("识别结果缺少逐词时间，无法定位原句")
+            for word in segment.words or []:
+                if text and word.start - end >= 0.45:
+                    sentences.append({"text": text, "start": start, "end": end, "complete": True})
+                    text = ""
+                if not text:
+                    start = word.start
+                text += self.converter.convert(word.word)
+                end = word.end
+                if has_sentence_ending(text):
+                    sentences.append({"text": text, "start": start, "end": end, "complete": True})
+                    text = ""
+        if text:
+            sentences.append({"text": text, "start": start, "end": end, "complete": False})
+        return sentences
 
     async def chunks(self, path: str):
+        pending = None
         with sf.SoundFile(path) as source:
             duration = len(source) / source.samplerate
             while source.tell() < len(source):
@@ -51,4 +69,22 @@ class FileTranscriber:
                     segments = await asyncio.shield(job)
                 finally:
                     await job
-                yield segments, offset, source.tell() / source.samplerate, duration
+                ready = []
+                for segment in segments:
+                    segment["start"] += offset
+                    segment["end"] += offset
+                    if pending:
+                        if segment["start"] - pending["end"] < 0.45:
+                            segment["text"] = pending["text"] + segment["text"]
+                            segment["start"] = pending["start"]
+                        else:
+                            ready.append(pending)
+                        pending = None
+                    if segment["complete"]:
+                        ready.append(segment)
+                    else:
+                        pending = segment
+                if pending and (not segments or source.tell() == len(source)):
+                    ready.append(pending)
+                    pending = None
+                yield ready, 0, source.tell() / source.samplerate, duration

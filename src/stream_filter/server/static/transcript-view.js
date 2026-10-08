@@ -69,7 +69,8 @@ export function createTranscriptView(box) {
       unread = 0;
       render();
     },
-    locate(sessionId, seq) {
+    refresh: render,
+    locate(sessionId, seq, notify = true) {
       const line = [...box.querySelectorAll(".line")].find((entry) =>
         entry.dataset.sessionId === sessionId && entry.dataset.seq === String(seq));
       if (!line) {
@@ -84,6 +85,7 @@ export function createTranscriptView(box) {
       line.classList.add("located");
       line.tabIndex = -1;
       line.focus({ preventScroll: true });
+      if (notify) box.dispatchEvent(new CustomEvent("sentence-locate", {detail: {sessionId, seq}}));
       const bounds = box.getBoundingClientRect();
       const target = line.getBoundingClientRect();
       box.scrollTop += target.top - bounds.top - (box.clientHeight - target.height) / 2;

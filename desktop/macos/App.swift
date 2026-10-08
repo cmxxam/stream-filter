@@ -288,6 +288,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             const exported = await (await fetch('/api/export')).text();
             if (!exported.includes(kept[0].textContent)) throw Error('导出缺少实际原文');
             if (!exported.includes(' · 任务')) throw Error('导出缺少任务标记');
+            const raw = await (await fetch('/api/transcript')).json();
+            const displayed = [...document.querySelectorAll('#transcript .sentence-text')].map(line => line.textContent);
+            if (JSON.stringify(displayed) !== JSON.stringify(raw.sentences.map(line => line.text))) throw Error('页面全文与原始转写不一致');
+            if (!raw.sentences.every(line => line.decisions.length > 0)) throw Error('原句缺少 Laya 对应判断');
+            document.querySelector('#transcript .line').click();
+            if (document.querySelector('#current-sentence').textContent !== raw.sentences[0].text) throw Error('当前句与全文未关联');
             return JSON.stringify({title: document.title, count: lines.length, repeated_count: repeatedCount, text: lines.map(line => line.textContent).join('\n'), summary_ready: state.summary_ready, busy_status: busy.status, stopped: await stopped.json(), stats: finalState.stats, kept: kept.length, export_chars: exported.length});
             """#, arguments: ["path": path], in: nil, in: .page, completionHandler: { result in
                 switch result {

@@ -1,10 +1,12 @@
 // 主界面：SSE 消费决策/摘要/状态事件，麦克风走 WebSocket 推 PCM
 import { createSourceView } from "./summary-sources.js";
 import { createTranscriptView } from "./transcript-view.js";
+import { createFulltextView } from "./fulltext-view.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const transcript = $("transcript");
   const transcriptView = createTranscriptView(transcript);
+  const fulltext = createFulltextView(transcript, transcriptView);
   const decisionLog = $("decision-log");
   const partial = $("partial");
   const summary = $("summary");
@@ -60,7 +62,10 @@ import { createTranscriptView } from "./transcript-view.js";
 
   // ---------- SSE ----------
   const source = new EventSource("/events");
-  source.onopen = () => { conn.textContent = "已连接"; conn.className = "conn ok"; };
+  source.onopen = () => {
+    conn.textContent = "已连接"; conn.className = "conn ok";
+    fulltext.restore();
+  };
   source.onerror = async () => {
     conn.textContent = "连接断开，重试中…";
     conn.className = "conn err";
@@ -81,8 +86,7 @@ import { createTranscriptView } from "./transcript-view.js";
         requirePairing();
         break;
       case "stream_gap":
-        transcript.replaceChildren();
-        transcriptView.reset();
+        fulltext.restore();
         decisionLog.replaceChildren();
         kept.replaceChildren();
         partial.textContent = "";
@@ -91,13 +95,16 @@ import { createTranscriptView } from "./transcript-view.js";
         $("reduction").textContent = "—";
         $("stream-warning").hidden = false;
         $("stream-warning").textContent =
-          "部分历史内容无法补回，已重新加载最近内容。请核对会议中的行动项。";
+          "正在从本机会话恢复完整原文，逐句判断可继续查看。";
+        break;
+      case "transcript":
+        partial.textContent = "";
+        fulltext.add(event);
         break;
       case "partial":
         partial.textContent = "… " + event.text;
         break;
       case "decision":
-        partial.textContent = "";
         onDecision(event);
         break;
       case "summary":
@@ -123,6 +130,7 @@ import { createTranscriptView } from "./transcript-view.js";
         $("reading-profile").disabled = false;
         break;
       case "file_started":
+        fulltext.media(event.media_id);
         $("audio-name").textContent = event.name;
         $("audio-progress").removeAttribute("value");
         $("audio-time").textContent = "正在识别";
@@ -149,6 +157,8 @@ import { createTranscriptView } from "./transcript-view.js";
   }
 
   function onDecision(event) {
+    if (!fulltext.update(event)) return;
+    if (!event.source_ids?.length) {
     const line = document.createElement("div");
     line.className = "line " + event.label;
     const meta = '<span class="meta">#' + event.seq + " " + esc(event.topic) + " " +
@@ -158,8 +168,8 @@ import { createTranscriptView } from "./transcript-view.js";
     if (event.label === "filtered") extra += '<span class="reason">' + esc(event.reasons[0] || "") + "</span>";
     line.innerHTML = meta + esc(event.text) + extra;
     transcript.appendChild(line);
-    while (transcript.children.length > 300) transcript.removeChild(transcript.firstChild);
     transcriptView.added(line, event);
+    }
     if (event.label !== "filtered") {
       if (kept.querySelector(".empty-copy")) kept.replaceChildren();
       const entry = document.createElement("article");
@@ -171,7 +181,6 @@ import { createTranscriptView } from "./transcript-view.js";
       text.textContent = event.text;
       entry.append(label, text);
       kept.appendChild(entry);
-      while (kept.children.length > 300) kept.firstChild.remove();
     }
 
     const row = document.createElement("div");

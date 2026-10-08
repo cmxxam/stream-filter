@@ -54,6 +54,7 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                 await page.wait_for_function(
                     "document.querySelector('#conn').textContent === '已连接'"
                 )
+                await page.get_by_text("重点摘录与摘要", exact=True).click()
                 await page.get_by_role("button", name="模型摘要", exact=True).click()
                 assert await page.get_by_role("button", name="暂停跟随", exact=True).count() == 1
                 await page.get_by_role("button", name="暂停跟随", exact=True).click()
