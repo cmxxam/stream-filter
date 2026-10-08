@@ -5,6 +5,7 @@ export function createTranscriptView(box) {
   const filtered = document.getElementById("show-filtered");
   const stats = document.getElementById("stats");
   const empty = document.getElementById("transcript-empty");
+  const notice = document.getElementById("reading-notice");
   let following = true;
   let unread = 0;
 
@@ -34,6 +35,8 @@ export function createTranscriptView(box) {
     controls();
   }
   function resume() {
+    notice.textContent = "";
+    for (const line of box.querySelectorAll(".located")) line.classList.remove("located");
     following = true;
     unread = 0;
     render();
@@ -56,12 +59,35 @@ export function createTranscriptView(box) {
   return {
     added(line, event) {
       line.dataset.action = String(event.action_item);
+      line.dataset.seq = String(event.seq);
+      line.dataset.sessionId = event.session_id;
       if (!following) unread++;
       render();
     },
     reset() {
+      notice.textContent = "";
       unread = 0;
       render();
+    },
+    locate(sessionId, seq) {
+      const line = [...box.querySelectorAll(".line")].find((entry) =>
+        entry.dataset.sessionId === sessionId && entry.dataset.seq === String(seq));
+      if (!line) {
+        notice.textContent = "原句 #" + seq + " 不在当前阅读视图中，请在摘要来源中查看。";
+        return;
+      }
+      following = false;
+      actions.checked = false;
+      filtered.checked = true;
+      render();
+      for (const entry of box.querySelectorAll(".located")) entry.classList.remove("located");
+      line.classList.add("located");
+      line.tabIndex = -1;
+      line.focus({ preventScroll: true });
+      const bounds = box.getBoundingClientRect();
+      const target = line.getBoundingClientRect();
+      box.scrollTop += target.top - bounds.top - (box.clientHeight - target.height) / 2;
+      notice.textContent = "已显示全部片段，定位原句 #" + seq + "。";
     },
   };
 }

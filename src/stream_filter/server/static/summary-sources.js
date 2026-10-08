@@ -50,7 +50,19 @@ export function createSourceView(sessionId, seqs) {
         for (const segment of result.segments) {
           const line = document.createElement("li");
           line.value = segment.seq;
-          line.textContent = segment.text;
+          const text = document.createElement("p");
+          text.className = "source-text";
+          text.textContent = segment.text;
+          const locate = document.createElement("button");
+          locate.type = "button";
+          locate.textContent = "在原文中定位 #" + segment.seq;
+          locate.addEventListener("click", () => {
+            details.dispatchEvent(new CustomEvent("source-locate", {
+              bubbles: true,
+              detail: { sessionId, seq: segment.seq },
+            }));
+          });
+          line.append(text, locate);
           list.appendChild(line);
         }
         content.replaceChildren(list);

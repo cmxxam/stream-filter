@@ -8,6 +8,9 @@ import { createTranscriptView } from "./transcript-view.js";
   const decisionLog = $("decision-log");
   const partial = $("partial");
   const summary = $("summary");
+  summary.addEventListener("source-locate", (event) => {
+    transcriptView.locate(event.detail.sessionId, event.detail.seq);
+  });
   const conn = $("conn");
   let currentTopic = "";
 

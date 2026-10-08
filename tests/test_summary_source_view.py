@@ -112,11 +112,42 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                 await page.get_by_text(texts[0], exact=True).wait_for()
                 await page.get_by_text(texts[1], exact=True).wait_for()
                 assert await page.locator(".source-view li").count() == 2
-                assert await page.locator(".source-view li > *").count() == 0
+                assert (
+                    await page.get_by_role("button", name="在原文中定位 #1", exact=True).count()
+                    == 1
+                )
+                assert await page.locator(".source-view .source-text > *").count() == 0
+                await page.get_by_role("button", name="在原文中定位 #1", exact=True).click()
+                await page.get_by_text(
+                    "原句 #1 不在当前阅读视图中，请在摘要来源中查看。", exact=True
+                ).wait_for()
+                assert await page.locator(".source-text").first.text_content() == texts[0]
                 await page.get_by_text("查看原句 #1、#2", exact=True).click()
                 assert not await page.locator(".source-view ol").is_visible()
                 await page.get_by_text("查看原句 #1、#2", exact=True).click()
                 assert await page.locator(".source-view ol").is_visible()
+                await page.evaluate(
+                    """async (sessionId) => {
+                        const {createSourceView} = await import('/static/summary-sources.js');
+                        document.querySelector('#summary').replaceChildren(
+                            createSourceView(sessionId, [3])
+                        );
+                    }""",
+                    pipeline.session.session_id,
+                )
+                await page.get_by_text("查看原句 #3", exact=True).click()
+                await page.get_by_role("button", name="在原文中定位 #3", exact=True).wait_for()
+                await page.get_by_label("只看行动项", exact=True).check()
+                await page.get_by_label("显示被过滤内容", exact=True).uncheck()
+                await page.get_by_role("button", name="在原文中定位 #3", exact=True).click()
+                target = page.locator('#transcript .line[data-seq="3"]')
+                assert await target.is_visible()
+                assert await target.evaluate("line => line === document.activeElement")
+                assert await page.locator("#transcript .located").count() == 1
+                assert not await page.get_by_label("只看行动项", exact=True).is_checked()
+                assert await page.get_by_label("显示被过滤内容", exact=True).is_checked()
+                assert await page.get_by_role("button", name="继续跟随", exact=True).is_visible()
+                print("来源导航：真实原句定位、过滤解除、键盘焦点、暂停跟随与视图外提示通过")
                 await page.evaluate(
                     """async () => {
                         const {createSourceView} = await import('/static/summary-sources.js');
