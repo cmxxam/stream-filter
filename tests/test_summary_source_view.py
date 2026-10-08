@@ -5,6 +5,7 @@ import pytest
 import uvicorn
 from playwright.async_api import async_playwright
 
+from stream_filter.asr.engine import AsrEvent
 from stream_filter.config import load_config
 from stream_filter.server.app import create_app
 from stream_filter.server.pairing import lan_addresses
@@ -14,6 +15,7 @@ from stream_filter.server.pairing import lan_addresses
 async def test_browser_source_view_queries_actual_session_and_reports_missing_sources():
     config = load_config()
     config["llm"]["provider"] = "ollama"
+    config["session"]["topics"] = {"项目进度": config["session"]["topics"]["项目进度"]}
     app = create_app(config)
     pipeline = app.state.pipeline
     texts = ["周五之前提交五百条标注。", "会议原文包含 <会议记录> 与 & 符号。"]
@@ -52,6 +54,47 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                 await page.wait_for_function(
                     "document.querySelector('#conn').textContent === '已连接'"
                 )
+                assert await page.get_by_role("button", name="暂停跟随", exact=True).count() == 1
+                await page.get_by_role("button", name="暂停跟随", exact=True).click()
+                for text in texts:
+                    await pipeline.push_asr_event(AsrEvent(kind="line", text=text))
+                await pipeline.drain()
+                await page.get_by_role("button", name="回到最新（2 个新片段）").wait_for()
+                assert await page.locator("#transcript .line").count() == 2
+                await page.get_by_label("只看行动项", exact=True).check()
+                expected_actions = sum(
+                    r.decision.action_item for r in pipeline.session.segments[2:]
+                )
+                assert await page.locator("#transcript .line:visible").count() == expected_actions
+                await page.get_by_label("只看行动项", exact=True).uncheck()
+                await page.get_by_role("button", name="回到最新（2 个新片段）").click()
+                assert await page.get_by_role("button", name="暂停跟随", exact=True).is_visible()
+                assert await page.locator("#return-latest").is_hidden()
+                await page.set_viewport_size({"width": 1280, "height": 400})
+                assert await page.locator("#transcript").evaluate(
+                    "box => box.scrollHeight > box.clientHeight"
+                )
+                await page.locator("#transcript").evaluate(
+                    "box => { box.scrollTop = box.scrollHeight; }"
+                )
+                await page.evaluate("new Promise(requestAnimationFrame)")
+                await page.locator("#transcript").evaluate("box => { box.scrollTop = 0; }")
+                await page.get_by_role("button", name="继续跟随", exact=True).wait_for()
+                position = await page.locator("#transcript").evaluate("box => box.scrollTop")
+                await pipeline.push_asr_event(AsrEvent(kind="line", text=texts[0]))
+                await pipeline.drain()
+                await page.get_by_role("button", name="回到最新（1 个新片段）").wait_for()
+                assert (
+                    await page.locator("#transcript").evaluate("box => box.scrollTop") == position
+                )
+                await page.get_by_role("button", name="回到最新（1 个新片段）").click()
+                for width in (1280, 390):
+                    await page.set_viewport_size({"width": width, "height": 800})
+                    assert await page.evaluate(
+                        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+                    )
+                await page.set_viewport_size({"width": 1280, "height": 800})
+                print("真实事件：暂停跟随、自动暂停、阅读位置保持、行动项筛选和宽度检查通过")
                 await page.evaluate(
                     """async ({sessionId, seqs}) => {
                         const {createSourceView} = await import('/static/summary-sources.js');

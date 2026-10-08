@@ -9,32 +9,47 @@
 <body>
 <div id="app">
   <header>
-    <div class="brand">stream-filter</div>
-    <div class="conn" id="conn">连接中…</div>
+    <div class="brand">stream-filter<span>会议阅读工作区</span></div>
+    <div class="conn" id="conn" role="status">连接中…</div>
     <div class="spacer"></div>
-    <button id="btn-mic">开始麦克风</button>
-    <button id="btn-file">播放音频文件</button>
-    <input type="text" id="file-path" placeholder="音频路径，如 fixtures/meeting.aiff" size="34">
   </header>
+  <details class="audio-input" id="audio-input">
+    <summary>音频输入</summary>
+    <div class="input-controls">
+      <button id="btn-mic">开始麦克风</button>
+      <label for="file-path">音频文件路径</label>
+      <input type="text" id="file-path" placeholder="例如 fixtures/meeting.aiff">
+      <button id="btn-file">播放音频文件</button>
+    </div>
+  </details>
   <p id="stream-warning" role="status" hidden></p>
 
   <main>
     <section class="left">
       <div class="panel-head">
-        <h2>实时转写</h2>
+        <h1>会议原文</h1>
         <span class="partial-hint" id="partial"></span>
       </div>
-      <div id="transcript" class="scroll"></div>
-      <div class="panel-head log-head">
-        <h2>决策日志</h2>
-        <label><input type="checkbox" id="show-filtered" checked> 显示被过滤句</label>
+      <div class="reading-controls">
+        <label><input type="checkbox" id="only-actions"> 只看行动项</label>
+        <label><input type="checkbox" id="show-filtered" checked> 显示被过滤内容</label>
+        <button id="follow-transcript" aria-pressed="false">暂停跟随</button>
+        <button id="return-latest" hidden>回到最新</button>
       </div>
-      <div id="decision-log" class="scroll small"></div>
+      <div class="transcript-body">
+        <p id="transcript-empty" role="status"></p>
+        <div id="transcript" class="scroll" aria-label="会议转写原文" tabindex="0"></div>
+      </div>
+      <div id="stats" class="stats" role="status"></div>
+      <details class="diagnostics">
+        <summary>查看处理依据</summary>
+        <div id="decision-log" class="scroll small"></div>
+      </details>
     </section>
 
     <section class="right">
-      <div class="card" id="pairing-panel" hidden>
-        <h2>手机副屏配对</h2>
+      <details class="card" id="pairing-panel" hidden>
+        <summary>连接手机副屏</summary>
         <form id="pairing-form">
           <label for="pairing-address">电脑的局域网地址</label>
           <input type="url" id="pairing-address" list="pairing-addresses" placeholder="http://192.168.1.20:8300" required>
@@ -45,13 +60,14 @@
         <a id="pairing-link" hidden referrerpolicy="no-referrer">打开配对链接</a>
         <p id="pairing-status" role="status">手机需要连接同一局域网。</p>
         <button id="pairing-revoke">撤销全部手机配对</button>
+      </details>
+      <div class="card summary-card">
+        <h2>会议摘要</h2>
+        <p class="panel-description">查看要点与行动项，展开原句核对出处。</p>
+        <div id="summary" class="scroll summary"><span class="dim">等待足够内容后生成…</span></div>
       </div>
-      <div class="card">
-        <h2>结构化摘要</h2>
-        <div id="summary" class="scroll small summary"><span class="dim">等待足够内容后生成…</span></div>
-      </div>
-      <div class="card">
-        <h2>话题</h2>
+      <details class="card topic-card" open>
+        <summary>会议话题</summary>
         <div id="current-topic" class="current-topic">—</div>
         <div id="topics" class="topics"></div>
         <form id="topic-form">
@@ -59,11 +75,7 @@
           <input type="text" id="topic-desc" placeholder="话题描述" size="16" required>
           <button type="submit">添加</button>
         </form>
-      </div>
-      <div class="card">
-        <h2>统计</h2>
-        <div id="stats" class="stats"></div>
-      </div>
+      </details>
     </section>
   </main>
 

@@ -1,13 +1,14 @@
 // 主界面：SSE 消费决策/摘要/状态事件，麦克风走 WebSocket 推 PCM
 import { createSourceView } from "./summary-sources.js";
+import { createTranscriptView } from "./transcript-view.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const transcript = $("transcript");
+  const transcriptView = createTranscriptView(transcript);
   const decisionLog = $("decision-log");
   const partial = $("partial");
   const summary = $("summary");
   const conn = $("conn");
-  const stats = { segments: 0, filtered: 0, high_value: 0, char_reduction: null };
   let currentTopic = "";
 
   function fmtPct(x) { return Math.round(x * 100) + "%"; }
@@ -42,15 +43,12 @@ import { createSourceView } from "./summary-sources.js";
         break;
       case "stream_gap":
         transcript.replaceChildren();
+        transcriptView.reset();
         decisionLog.replaceChildren();
         partial.textContent = "";
         summary.textContent = "等待摘要更新…";
         $("latency").textContent = "— ms";
         $("reduction").textContent = "—";
-        stats.segments = 0;
-        stats.filtered = 0;
-        stats.high_value = 0;
-        stats.char_reduction = null;
         $("stream-warning").hidden = false;
         $("stream-warning").textContent =
           "部分历史内容无法补回，已重新加载最近内容。请核对会议中的行动项。";
@@ -96,8 +94,7 @@ import { createSourceView } from "./summary-sources.js";
     line.innerHTML = meta + esc(event.text) + extra;
     transcript.appendChild(line);
     while (transcript.children.length > 300) transcript.removeChild(transcript.firstChild);
-    if (event.label === "filtered" && !$("show-filtered").checked) line.style.display = "none";
-    line.scrollIntoView({ block: "end" });
+    transcriptView.added(line, event);
 
     const row = document.createElement("div");
     row.className = "row";
@@ -110,14 +107,10 @@ import { createSourceView } from "./summary-sources.js";
     while (decisionLog.children.length > 120) decisionLog.removeChild(decisionLog.lastChild);
 
     $("latency").textContent = event.latency_ms.toFixed(0) + " ms";
-    stats.segments++;
-    if (event.label === "filtered") stats.filtered++;
-    if (event.label === "high_value") stats.high_value++;
   }
 
   function onSummary(event) {
     if (event.stats) {
-      stats.char_reduction = event.stats.char_reduction;
       $("reduction").textContent = "输入压缩 " + fmtPct(event.stats.char_reduction);
     }
     if (Array.isArray(event.items)) {
@@ -195,6 +188,7 @@ import { createSourceView } from "./summary-sources.js";
 
   fetch("/api/pairing/status").then((r) => r.json()).then(async (state) => {
     $("pairing-panel").hidden = !state.local;
+    $("audio-input").hidden = !state.local;
     $("btn-file").hidden = !state.local;
     $("file-path").hidden = !state.local;
     $("btn-mic").hidden = !state.local;
@@ -290,12 +284,6 @@ import { createSourceView } from "./summary-sources.js";
       $("topic-name").value = "";
       $("topic-desc").value = "";
     });
-  });
-
-  $("show-filtered").addEventListener("change", (e) => {
-    for (const line of transcript.querySelectorAll(".line.filtered")) {
-      line.style.display = e.target.checked ? "" : "none";
-    }
   });
 
   $("btn-file").addEventListener("click", () => {
