@@ -1,5 +1,6 @@
 # 中间产物与本地环境
 .venv/
+env/
 __pycache__/
 *.pyc
 .DS_Store
