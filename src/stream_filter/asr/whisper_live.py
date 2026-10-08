@@ -20,6 +20,9 @@ class WhisperLiveSession:
         }
         if config.get("init_prompt"):
             engine_kwargs["init_prompt"] = config["init_prompt"]
+        for name in ("encoder_model_path", "decoder_model_path"):
+            if config.get(name):
+                engine_kwargs[name] = config[name]
         self.engine = TranscriptionEngine(**engine_kwargs)
         self._seen: dict[tuple, str] = {}
         self._converter = None
@@ -29,6 +32,7 @@ class WhisperLiveSession:
             self._converter = OpenCC("t2s")
 
     def new_processor(self, language: str | None = None) -> AudioProcessor:
+        self._seen.clear()
         return AudioProcessor(
             transcription_engine=self.engine,
             language=language or self.config.get("language", "zh"),

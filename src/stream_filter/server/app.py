@@ -23,15 +23,16 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
 
-def create_app(config: dict | None = None) -> FastAPI:
+def create_app(config: dict | None = None, *, enable_summary: bool = True) -> FastAPI:
     config = config or load_config()
-    summarizer = Summarizer(config)
+    summarizer = Summarizer(config) if enable_summary else None
     engine = LayaEngine.from_config(config)
     engine.load()
 
     pipeline = FilterPipeline(config, engine, summarizer)
     asr = WhisperLiveSession(config["asr"])
     file_tasks: set[asyncio.Task] = set()
+    audio_lock = asyncio.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -79,10 +80,15 @@ def create_app(config: dict | None = None) -> FastAPI:
     @app.websocket("/ws/audio")
     async def ws_audio(ws: WebSocket):
         await ws.accept()
+        if audio_lock.locked() or file_tasks:
+            await ws.close(code=1008, reason="已有音频正在转写")
+            return
+        await audio_lock.acquire()
         processor = asr.new_processor()
-        results = await processor.create_tasks()
-        pump = asyncio.create_task(forward_results(results))
+        pump = None
         try:
+            results = await processor.create_tasks()
+            pump = asyncio.create_task(forward_results(results))
             while True:
                 message = await ws.receive()
                 if message["type"] == "websocket.disconnect":
@@ -100,8 +106,14 @@ def create_app(config: dict | None = None) -> FastAPI:
         except WebSocketDisconnect:
             await processor.process_audio(None)
         finally:
-            await pump
-            await processor.cleanup()
+            try:
+                if pump is not None:
+                    await pump
+            finally:
+                try:
+                    await processor.cleanup()
+                finally:
+                    audio_lock.release()
 
     @app.websocket("/ws/events")
     async def ws_events(ws: WebSocket):
@@ -137,6 +149,8 @@ def create_app(config: dict | None = None) -> FastAPI:
 
     @app.post("/api/file")
     async def play_file(body: dict):
+        if file_tasks or audio_lock.locked():
+            raise HTTPException(status_code=409, detail="正在处理音频，请等待完成或停止当前转写")
         path = Path(body["path"])
         if not path.is_absolute():
             path = REPO_ROOT / path
@@ -175,8 +189,28 @@ def create_app(config: dict | None = None) -> FastAPI:
 
         task = asyncio.create_task(run())
         file_tasks.add(task)
-        task.add_done_callback(file_tasks.discard)
+
+        def completed(task):
+            file_tasks.discard(task)
+            if task.cancelled():
+                pipeline.bus.publish({"type": "audio_stopped"})
+            elif task.exception() is not None:
+                pipeline.bus.publish({"type": "audio_error", "error": str(task.exception())})
+                task.result()
+
+        task.add_done_callback(completed)
         return {"started": True, "path": str(path)}
+
+    @app.post("/api/audio/stop")
+    async def stop_audio():
+        tasks = list(file_tasks)
+        for task in tasks:
+            task.cancel()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                raise result
+        return {"stopped": True}
 
     @app.get("/api/state")
     async def state():

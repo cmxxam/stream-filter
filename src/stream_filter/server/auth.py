@@ -13,6 +13,7 @@ LOCAL_PATHS = {
     "/api/pairing/revoke",
     "/api/pairing/addresses",
     "/api/file",
+    "/api/audio/stop",
     "/docs",
     "/docs/oauth2-redirect",
     "/openapi.json",

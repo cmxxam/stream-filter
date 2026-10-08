@@ -83,6 +83,13 @@ import { createTranscriptView } from "./transcript-view.js";
       case "file_done":
         conn.textContent = "文件转写完成";
         break;
+      case "audio_stopped":
+        conn.textContent = "音频转写已停止";
+        break;
+      case "audio_error":
+        conn.textContent = "音频处理失败：" + event.error;
+        conn.className = "conn err";
+        break;
     }
   }
 
@@ -223,7 +230,7 @@ import { createTranscriptView } from "./transcript-view.js";
     $("strength").value = state.strength;
     $("strength-value").textContent = state.strength;
     if (!state.summary_ready) {
-      summary.innerHTML = '<span class="error">摘要层未配置（缺少 API 凭据或未启用 Ollama），主链路不受影响</span>';
+      summary.textContent = "摘要未启用。可以在应用启动设置中选择摘要服务。";
     }
   });
 
