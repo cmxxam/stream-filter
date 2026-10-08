@@ -10,4 +10,5 @@ if __name__ == "__main__":
         host=config["service"]["host"],
         port=config["service"]["port"],
         log_level="info",
+        proxy_headers=False,
     )

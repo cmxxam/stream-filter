@@ -42,6 +42,7 @@ class OrtDecisionSession(DecisionSession):
         self.config_path = config_path
         self.batch_size = batch_size
         self.providers = providers
+        self.session = None
         self.calibration = Calibration(config_path)
         self.max_len = max_len or self.calibration.max_len
         self.head_max_len = head_max_len or self.calibration.head_max_len
@@ -59,7 +60,7 @@ class OrtDecisionSession(DecisionSession):
             raise ValueError(
                 f"ONNX 图输入 {input_names} 与预期的 {EXPECTED_INPUTS} 不一致，请检查模型文件是否为 laya 单图导出版本"
             )
-        # marker 槽位与序列长度在图里是固定维度（本导出为 20/1024），运行时按图声明对齐
+        # marker 槽位和序列长度按导出图声明处理。
         marker_dim = self.session.get_inputs()[2].shape[1]
         self.marker_slots = int(marker_dim) if isinstance(marker_dim, int) else 20
         seq_dim = self.session.get_inputs()[0].shape[1]
@@ -78,6 +79,8 @@ class OrtDecisionSession(DecisionSession):
         self.session = None
 
     def predict(self, state, questions: dict[str, dict]) -> dict:
+        if self.session is None:
+            raise RuntimeError("决策模型尚未加载")
         started = time.perf_counter()
         items = []
         for name, q in questions.items():
@@ -87,7 +90,7 @@ class OrtDecisionSession(DecisionSession):
             items.append({"name": name, "q": q, "ids": ids, "markers": markers, "k": k})
 
         answers = {}
-        # 图的 batch 维固定为 1，逐题推理；三题串行约 45ms，满足级联延迟预算
+        # 图的 batch 维固定为 1，逐题推理。
         for item in items:
             answers[item["name"]] = self._run_chunk([item])[0]
         return {"answers": answers, "latency_ms": (time.perf_counter() - started) * 1000}

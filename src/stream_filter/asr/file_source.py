@@ -36,7 +36,7 @@ class FileAudioSource(AsrSource):
 
 def _resample_pcm16(samples: np.ndarray, src_rate: int, dst_rate: int) -> bytes:
     if src_rate == dst_rate:
-        return samples.astype(np.int16).tobytes()
+        return (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
     duration = len(samples) / src_rate
     target_len = int(duration * dst_rate)
     source_x = np.linspace(0.0, duration, len(samples), endpoint=False)

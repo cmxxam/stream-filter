@@ -42,9 +42,9 @@ class SegmentDecision:
 
 
 class CascadeRouter:
-    """三层级联决策：话题归属(choice) -> 信息密度(score) -> 行动项(noul)。
+    """三层级联决策：话题归属(choice) -> 行动项(noul) -> 信息密度(score)。
 
-    三个问题一次批量推理。低置信度时保守放行，宁可多留一句废话，不可漏掉一句要点。
+    三个问题统一提交给引擎，当前 ONNX 运行时逐题推理。低置信度时保守放行。
     """
 
     def __init__(self, engine: LayaEngine, thresholds: dict):

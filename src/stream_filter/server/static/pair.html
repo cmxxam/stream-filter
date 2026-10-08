@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>stream-filter · 手机配对</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="pair-page">
+  <section class="card">
+    <h1>连接会议副屏</h1>
+    <p>在电脑页面生成配对二维码，使用同一局域网中的手机扫描。</p>
+    <form id="pair-form">
+      <label for="pair-token">配对令牌</label>
+      <input id="pair-token" type="password" autocomplete="off" maxlength="128" required>
+      <button type="submit">配对并进入</button>
+    </form>
+    <p id="pair-status" role="status">扫描配对二维码后将自动连接。</p>
+  </section>
+</main>
+<script src="/static/pair.js"></script>
+</body>
+</html>

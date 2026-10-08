@@ -8,7 +8,7 @@ class DecisionSession(ABC):
 
     @abstractmethod
     def load(self) -> None:
-        """加载模型与 tokenizer，完成预热。失败就地抛错。"""
+        """加载模型与 tokenizer，完成预热。失败就地抛出错误。"""
 
     @abstractmethod
     def predict(self, state, questions: dict[str, dict]) -> dict:

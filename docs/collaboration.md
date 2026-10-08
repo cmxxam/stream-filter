@@ -22,10 +22,10 @@ server / cli / docs / chore。一次提交只做一件事；重构与功能不�
 ## 合并前检查
 
 ```bash
-.venv/bin/ruff check src tests scripts
-.venv/bin/ruff format --check src tests scripts
-.venv/bin/python -m pytest tests/ -m "not models"     # 无模型环境
-.venv/bin/python -m pytest tests/                      # 有模型环境，全量
+python -m ruff check src tests scripts
+python -m ruff format --check src tests scripts
+python -m pytest tests/ -m "not models"
+python -m pytest tests/
 ```
 
 四条全部通过才能合并。模型相关的集成测试在缺少 `models/fp16` 时自动跳过，
@@ -35,7 +35,7 @@ server / cli / docs / chore。一次提交只做一件事；重构与功能不�
 
 - `decision/` 只通过 `runtime/base.py` 的 `DecisionSession` 用推理，不直接 import
   onnxruntime
-- `server/` 只消费 `pipeline.py` 暴露的事件总线与控制方法，不触碰 core 内部状态
+- `server/` 通过 `pipeline.py` 的事件总线、状态查询与控制方法访问业务数据
 - 平台差异收进 `config/platform/<平台>.yaml` 与 `runtime/`，业务代码保持平台无关
 - 新运行时必须过 `tests/test_parity.py` 才能合入
 

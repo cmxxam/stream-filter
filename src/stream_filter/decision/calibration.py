@@ -13,13 +13,10 @@ TEMP_MAX = 5.0
 
 def clamp_temperature(t) -> float:
     if isinstance(t, bool):
-        return 1.0
-    try:
-        t = float(t)
-    except (TypeError, ValueError):
-        return 1.0
+        raise TypeError("温度必须是数值，不能是布尔值")
+    t = float(t)
     if not math.isfinite(t):
-        return 1.0
+        raise ValueError("温度必须是有限数值")
     return min(TEMP_MAX, max(TEMP_MIN, t))
 
 

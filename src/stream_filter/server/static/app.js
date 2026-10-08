@@ -20,15 +20,40 @@
   // ---------- SSE ----------
   const source = new EventSource("/events");
   source.onopen = () => { conn.textContent = "已连接"; conn.className = "conn ok"; };
-  source.onerror = () => { conn.textContent = "连接断开，重试中…"; conn.className = "conn err"; };
+  source.onerror = async () => {
+    conn.textContent = "连接断开，重试中…";
+    conn.className = "conn err";
+    const response = await fetch("/api/pairing/status");
+    if (response.ok) {
+      const state = await response.json();
+      if (!state.local && !state.paired) requirePairing();
+    }
+  };
   source.onmessage = (msg) => {
-    let event;
-    try { event = JSON.parse(msg.data); } catch { return; }
+    const event = JSON.parse(msg.data);
     handle(event);
   };
 
   function handle(event) {
     switch (event.type) {
+      case "pairing_required":
+        requirePairing();
+        break;
+      case "stream_gap":
+        transcript.replaceChildren();
+        decisionLog.replaceChildren();
+        partial.textContent = "";
+        summary.textContent = "等待摘要更新…";
+        $("latency").textContent = "— ms";
+        $("reduction").textContent = "—";
+        stats.segments = 0;
+        stats.filtered = 0;
+        stats.high_value = 0;
+        stats.char_reduction = null;
+        $("stream-warning").hidden = false;
+        $("stream-warning").textContent =
+          "部分历史内容无法补回，已重新加载最近内容。请核对会议中的行动项。";
+        break;
       case "partial":
         partial.textContent = "… " + event.text;
         break;
@@ -77,7 +102,7 @@
     row.className = "row";
     row.innerHTML =
       '<span class="who">#' + event.seq + "</span> " +
-      '<span class="num">' + event.label + " " + event.topic + " 密度" + event.density.toFixed(1) +
+      '<span class="num">' + esc(event.label) + " " + esc(event.topic) + " 密度" + event.density.toFixed(1) +
       " 行动" + event.action_probability.toFixed(2) + " " + event.latency_ms.toFixed(0) + "ms</span> " +
       esc(event.reasons.join("；"));
     decisionLog.prepend(row);
@@ -127,7 +152,37 @@
   }
 
   // ---------- 初始状态 ----------
-  fetch("/api/state").then((r) => r.json()).then((state) => {
+  function requirePairing() {
+    source.close();
+    location.replace("/pair");
+  }
+
+  fetch("/api/pairing/status").then((r) => r.json()).then(async (state) => {
+    $("pairing-panel").hidden = !state.local;
+    $("btn-file").hidden = !state.local;
+    $("file-path").hidden = !state.local;
+    $("btn-mic").hidden = !state.local;
+    if (state.local) {
+      const response = await fetch("/api/pairing/addresses");
+      if (!response.ok) throw new Error("无法读取电脑的局域网地址");
+      const result = await response.json();
+      for (const address of result.addresses) {
+        const option = document.createElement("option");
+        option.value = address;
+        $("pairing-addresses").appendChild(option);
+      }
+      if (result.addresses.length === 1) $("pairing-address").value = result.addresses[0];
+      if (result.addresses.length === 0) {
+        $("pairing-status").textContent = "未检测到局域网地址，请检查电脑网络连接。";
+      }
+    }
+  });
+
+  fetch("/api/state").then((response) => {
+    if (response.status === 401) { requirePairing(); throw new Error("设备配对已失效"); }
+    if (!response.ok) throw new Error("无法读取会议状态");
+    return response.json();
+  }).then((state) => {
     topicsCache = state.topics;
     currentTopic = state.current_topic;
     $("current-topic").textContent = state.current_topic;
@@ -137,6 +192,41 @@
     if (!state.summary_ready) {
       summary.innerHTML = '<span class="error">摘要层未配置（缺少 API 凭据或未启用 Ollama），主链路不受影响</span>';
     }
+  });
+
+  let pairingTimer = null;
+  function clearInvitation() {
+    $("pairing-qr").replaceChildren();
+    $("pairing-link").hidden = true;
+    $("pairing-link").removeAttribute("href");
+    clearTimeout(pairingTimer);
+  }
+  $("pairing-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    clearInvitation();
+    const response = await fetch("/api/pairing/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_url: $("pairing-address").value.trim() }),
+    });
+    const result = await response.json();
+    if (!response.ok) { $("pairing-status").textContent = result.detail; return; }
+    $("pairing-qr").innerHTML = result.qr_svg;
+    $("pairing-link").href = result.url;
+    $("pairing-link").hidden = false;
+    $("pairing-status").textContent = "链接只能使用一次，五分钟内有效。";
+    pairingTimer = setTimeout(() => {
+      clearInvitation();
+      $("pairing-status").textContent = "配对链接已过期，请重新生成。";
+    }, result.expires_in * 1000);
+  });
+  $("pairing-revoke").addEventListener("click", async () => {
+    const response = await fetch("/api/pairing/revoke", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    if (!response.ok) throw new Error("撤销配对失败");
+    clearInvitation();
+    $("pairing-status").textContent = "全部手机配对已撤销。";
   });
 
   // ---------- 控制 ----------

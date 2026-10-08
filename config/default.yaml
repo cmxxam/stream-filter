@@ -3,7 +3,7 @@
 asr:
   model: small          # whisper 型号: tiny/base/small/medium
   language: zh
-  backend: auto         # auto 在 macOS 上选 MLX，其余走 faster-whisper
+  backend: auto         # 由 WhisperLiveKit 按已安装依赖选择可用后端
   init_prompt: "以下是一场软件开发组会的转写，术语包括：流式、分片器、语义、推理延迟、温度校准、微调、模型权重、摘要、行动项。"
   sample_rate: 16000
   chunk_ms: 100         # 送入 ASR 的音频分片长度
@@ -17,7 +17,7 @@ segmenter:
 
 decision:
   runtime: onnx
-  variant: fp16            # fp16: mizchi 导出（动态序列，parity 验证）；int8: Sharjeelbaig 导出（图定长 1024，M1 上明显慢）
+  variant: fp16            # fp16: mizchi 动态序列导出；int8: Sharjeelbaig 定长 1024 导出，性能需按平台测量
   model_path: models/fp16/model.onnx
   tokenizer_path: models/fp16/tokenizer.json
   config_path: models/fp16/rl_agent_config.json
@@ -52,5 +52,9 @@ session:
     学习内容: 课程或讲解中的知识点、概念、公式与结论
 
 service:
-  host: 127.0.0.1
+  host: 0.0.0.0
   port: 8300
+
+pairing:
+  token_ttl_s: 300
+  session_ttl_s: 43200

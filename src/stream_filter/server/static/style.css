@@ -13,6 +13,7 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 
 html, body { height: 100%; }
 
@@ -145,3 +146,11 @@ footer { font-size: 12px; color: var(--dim); }
 footer input[type="range"] { width: 220px; accent-color: var(--accent); }
 #strength-value { font-family: var(--mono); color: var(--text); width: 3em; }
 #latency, #reduction { font-family: var(--mono); }
+
+.pair-page { display: block; max-width: 520px; margin: 8vh auto; padding: 16px; }
+.pair-page .card { gap: 16px; }
+#pair-form, #pairing-form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+#pair-form input, #pairing-address { min-width: 0; padding: 8px; }
+#pairing-qr svg { width: min(100%, 220px); height: auto; background: white; }
+#pairing-link { color: var(--accent); margin: 6px 0; }
+#pairing-status { font-size: 12px; color: var(--dim); margin: 6px 0; }

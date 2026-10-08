@@ -16,6 +16,7 @@
     <button id="btn-file">播放音频文件</button>
     <input type="text" id="file-path" placeholder="音频路径，如 fixtures/meeting.aiff" size="34">
   </header>
+  <p id="stream-warning" role="status" hidden></p>
 
   <main>
     <section class="left">
@@ -32,6 +33,19 @@
     </section>
 
     <section class="right">
+      <div class="card" id="pairing-panel" hidden>
+        <h2>手机副屏配对</h2>
+        <form id="pairing-form">
+          <label for="pairing-address">电脑的局域网地址</label>
+          <input type="url" id="pairing-address" list="pairing-addresses" placeholder="http://192.168.1.20:8300" required>
+          <datalist id="pairing-addresses"></datalist>
+          <button type="submit">生成配对二维码</button>
+        </form>
+        <div id="pairing-qr"></div>
+        <a id="pairing-link" hidden referrerpolicy="no-referrer">打开配对链接</a>
+        <p id="pairing-status" role="status">手机需要连接同一局域网。</p>
+        <button id="pairing-revoke">撤销全部手机配对</button>
+      </div>
       <div class="card">
         <h2>结构化摘要</h2>
         <div id="summary" class="scroll small summary"><span class="dim">等待足够内容后生成…</span></div>

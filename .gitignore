@@ -6,6 +6,7 @@ __pycache__/
 .scratch/
 .mimosa/
 AGENTS.md
+:memory:.ses
 
 # 模型文件体积大，用 scripts/download_models.py 获取
 models/

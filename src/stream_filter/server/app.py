@@ -1,10 +1,10 @@
 import asyncio
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from stream_filter.asr.file_source import FileAudioSource
@@ -13,6 +13,9 @@ from stream_filter.config import load_config
 from stream_filter.decision.laya_engine import LayaEngine
 from stream_filter.llm.summarizer import Summarizer
 from stream_filter.pipeline import FilterPipeline
+from stream_filter.server.auth import PairingMiddleware, connection_authorized
+from stream_filter.server.events import create_event_router
+from stream_filter.server.pairing import PairingManager, create_pairing_router
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
@@ -20,16 +23,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
 def create_app(config: dict | None = None) -> FastAPI:
     config = config or load_config()
+    summarizer = Summarizer(config)
     engine = LayaEngine.from_config(config)
     engine.load()
-
-    summarizer = None
-    summary_note = ""
-    try:
-        summarizer = Summarizer(config)
-    except RuntimeError as exc:
-        # 摘要属于增值层，缺凭据时主链路照常工作，错误显式推给 UI
-        summary_note = str(exc)
 
     pipeline = FilterPipeline(config, engine, summarizer)
     asr = WhisperLiveSession(config["asr"])
@@ -38,15 +34,36 @@ def create_app(config: dict | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         pipeline.start()
-        if summary_note:
-            pipeline.bus.publish({"type": "summary_error", "error": summary_note})
-        yield
-        for task in file_tasks:
-            task.cancel()
-        await pipeline.stop()
-        engine.unload()
+        try:
+            yield
+        finally:
+            tasks = list(file_tasks)
+            for task in tasks:
+                task.cancel()
+            try:
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException) and not isinstance(
+                        result, asyncio.CancelledError
+                    ):
+                        raise result
+            finally:
+                try:
+                    await pipeline.stop()
+                finally:
+                    engine.unload()
 
     app = FastAPI(lifespan=lifespan, title="stream-filter")
+    pairing_config = config.get("pairing", {})
+    pairing = PairingManager(
+        token_ttl_s=pairing_config.get("token_ttl_s", 300),
+        session_ttl_s=pairing_config.get("session_ttl_s", 43200),
+    )
+    app.state.pairing = pairing
+    app.state.pipeline = pipeline
+    app.add_middleware(PairingMiddleware, manager=pairing)
+    app.include_router(create_pairing_router(pairing, STATIC_DIR))
+    app.include_router(create_event_router(pipeline.bus, pairing))
 
     async def forward_results(results):
         async for front in results:
@@ -66,6 +83,13 @@ def create_app(config: dict | None = None) -> FastAPI:
         try:
             while True:
                 message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    await processor.process_audio(None)
+                    break
+                if not connection_authorized(ws, pairing):
+                    await ws.close(code=1008, reason="设备配对已失效")
+                    await processor.process_audio(None)
+                    break
                 if "bytes" in message and message["bytes"]:
                     await processor.process_audio(message["bytes"])
                 elif message.get("text") == "finish":
@@ -80,34 +104,34 @@ def create_app(config: dict | None = None) -> FastAPI:
     @app.websocket("/ws/events")
     async def ws_events(ws: WebSocket):
         await ws.accept()
-        queue = pipeline.bus.subscribe()
-        try:
+        queue = pipeline.bus.subscribe(ws.query_params.get("last_event_id"))
+
+        async def send_events():
             while True:
                 event = await queue.get()
+                if not connection_authorized(ws, pairing):
+                    await ws.close(code=1008, reason="设备配对已失效")
+                    return
                 await ws.send_text(json.dumps(event, ensure_ascii=False))
+
+        async def wait_disconnect():
+            while True:
+                if (await ws.receive())["type"] == "websocket.disconnect":
+                    return
+
+        sender = asyncio.create_task(send_events())
+        receiver = asyncio.create_task(wait_disconnect())
+        try:
+            done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                await task
         except WebSocketDisconnect:
             pass
         finally:
+            sender.cancel()
+            receiver.cancel()
+            await asyncio.gather(sender, receiver, return_exceptions=True)
             pipeline.bus.unsubscribe(queue)
-
-    @app.get("/events")
-    async def sse_events(request: Request):
-        queue = pipeline.bus.subscribe()
-
-        async def stream():
-            try:
-                while True:
-                    if await request.is_disconnected():
-                        return
-                    try:
-                        event = await asyncio.wait_for(queue.get(), timeout=15.0)
-                        yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-                    except TimeoutError:
-                        yield ": keepalive\n\n"
-            finally:
-                pipeline.bus.unsubscribe(queue)
-
-        return StreamingResponse(stream(), media_type="text/event-stream")
 
     @app.post("/api/file")
     async def play_file(body: dict):
@@ -115,7 +139,7 @@ def create_app(config: dict | None = None) -> FastAPI:
         if not path.is_absolute():
             path = REPO_ROOT / path
         if not path.exists():
-            return {"error": f"音频文件不存在: {path}"}
+            raise HTTPException(status_code=404, detail="音频文件不存在")
         realtime = bool(body.get("realtime", False))
 
         async def run():
@@ -125,14 +149,25 @@ def create_app(config: dict | None = None) -> FastAPI:
                 realtime=realtime,
             )
             processor = asr.new_processor()
-            results = await processor.create_tasks()
-            pump = asyncio.create_task(forward_results(results))
-            async for chunk in source.chunks_async():
-                await processor.process_audio(chunk)
-            await processor.process_audio(None)
-            await pump
-            await processor.cleanup()
-            source.close()
+            pump = None
+            try:
+                results = await processor.create_tasks()
+                pump = asyncio.create_task(forward_results(results))
+                async for chunk in source.chunks_async():
+                    await processor.process_audio(chunk)
+                await processor.process_audio(None)
+                await pump
+            finally:
+                try:
+                    if pump is not None:
+                        pump.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await pump
+                finally:
+                    try:
+                        await processor.cleanup()
+                    finally:
+                        source.close()
             await pipeline.drain()
             pipeline.bus.publish({"type": "file_done", "path": str(path)})
 
@@ -143,32 +178,19 @@ def create_app(config: dict | None = None) -> FastAPI:
 
     @app.get("/api/state")
     async def state():
-        return {
-            "topics": pipeline.tracker.topics,
-            "current_topic": pipeline.tracker.current,
-            "strength": pipeline.policy.strength,
-            "effective": pipeline.policy.effective(),
-            "stats": pipeline.session.stats(),
-            "summary_ready": summarizer is not None,
-        }
+        return pipeline.state()
 
     @app.post("/api/strength")
     async def set_strength(body: dict):
-        pipeline.set_strength(int(body["strength"]))
-        pipeline.bus.publish(
-            {
-                "type": "strength",
-                "strength": pipeline.policy.strength,
-                "effective": pipeline.policy.effective(),
-            }
-        )
-        return {"strength": pipeline.policy.strength}
+        event = pipeline.set_strength(int(body["strength"]))
+        pipeline.bus.publish(event)
+        return {"strength": event["strength"]}
 
     @app.post("/api/topics")
     async def add_topic(body: dict):
         event = pipeline.add_topic(body["name"], body.get("description", ""))
         pipeline.bus.publish(event)
-        return {"topics": pipeline.tracker.topics}
+        return {"topics": event["topics"]}
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
@@ -183,4 +205,5 @@ def main():
         host=config["service"]["host"],
         port=config["service"]["port"],
         log_level="info",
+        proxy_headers=False,
     )

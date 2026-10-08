@@ -1,0 +1,156 @@
+import asyncio
+import json
+import socket
+
+import httpx
+import pytest
+import pytest_asyncio
+import uvicorn
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedError, InvalidStatus
+
+from stream_filter.config import load_config
+from stream_filter.server.app import create_app
+from stream_filter.server.pairing import COOKIE_NAME, lan_addresses
+
+
+@pytest_asyncio.fixture
+async def paired_service():
+    addresses = lan_addresses()
+    if not addresses:
+        raise RuntimeError("真实局域网测试需要至少一个已连接的 IPv4 局域网接口")
+    lan_address = addresses[0]
+    listener = socket.socket()
+    listener.bind(("0.0.0.0", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    config = load_config()
+    config["llm"]["provider"] = "ollama"
+    app = create_app(config)
+    server = uvicorn.Server(
+        uvicorn.Config(app, log_level="error", access_log=False, proxy_headers=False)
+    )
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        async with asyncio.timeout(10):
+            while not server.started:
+                if task.done():
+                    await task
+                    raise RuntimeError("配对服务未启动")
+                await asyncio.sleep(0.01)
+        yield app, f"http://127.0.0.1:{port}", f"http://{lan_address}:{port}"
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(task, timeout=10)
+        listener.close()
+
+
+async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paired_service):
+    app, local_url, lan_url = paired_service
+    async with (
+        httpx.AsyncClient(base_url=local_url, timeout=10, trust_env=False) as desktop,
+        httpx.AsyncClient(base_url=lan_url, timeout=10, trust_env=False) as device,
+    ):
+        assert (await desktop.get("/api/pairing/status")).json()["local"] is True
+        addresses = (await desktop.get("/api/pairing/addresses")).json()["addresses"]
+        assert lan_url in addresses
+        wrong_port = await desktop.post(
+            "/api/pairing/token", json={"base_url": "http://127.0.0.1:1"}
+        )
+        assert wrong_port.status_code == 422
+        assert (await desktop.post("/api/strength", json={"strength": 50})).status_code == 200
+        invitation_response = await desktop.post("/api/pairing/token", json={"base_url": lan_url})
+        assert invitation_response.status_code == 200
+        assert invitation_response.headers["cache-control"] == "no-store"
+        invitation = invitation_response.json()
+        assert invitation["url"].startswith(lan_url + "/pair#token=")
+        assert "?token=" not in invitation["url"]
+        # qr_svg 是本机 qrcode 库生成的 SVG，这里只做结构断言，避免引入 XML 实体解析
+        svg = invitation["qr_svg"]
+        assert svg.startswith("<svg")
+        assert 'xmlns="http://www.w3.org/2000/svg"' in svg
+        assert "<path" in svg
+
+        assert (await device.get("/api/pairing/status")).json() == {"local": False, "paired": False}
+        assert (await device.get("/")).status_code == 303
+        assert (await device.get("/api/state")).status_code == 401
+        assert (await device.get("/events")).status_code == 401
+        assert (await device.get("/static/app.js")).status_code == 401
+        assert (await device.get("/pair")).status_code == 200
+        assert (await device.get("/static/pair.js")).status_code == 200
+        assert (await device.get("/api/pairing/addresses")).status_code == 403
+        forged = await device.get("/api/state", headers={"X-Forwarded-For": "127.0.0.1"})
+        assert forged.status_code == 401
+        with pytest.raises(InvalidStatus) as error:
+            async with connect(lan_url.replace("http", "ws", 1) + "/ws/audio"):
+                raise AssertionError("未配对的音频连接不应建立")
+        assert error.value.response.status_code == 403
+
+        redemption = await device.post("/api/pairing/redeem", json={"token": invitation["token"]})
+        assert redemption.status_code == 200
+        assert redemption.json() == {"paired": True}
+        cookie = redemption.headers["set-cookie"]
+        assert "HttpOnly" in cookie
+        assert "SameSite=strict" in cookie
+        assert COOKIE_NAME in device.cookies
+        repeated = await device.post("/api/pairing/redeem", json={"token": invitation["token"]})
+        assert repeated.status_code == 401
+
+        assert (await device.get("/api/state")).status_code == 200
+        missing_file = await desktop.post(
+            "/api/file", json={"path": "fixtures/nonexistent-rules-audit.wav"}
+        )
+        assert missing_file.status_code == 404
+        assert missing_file.json() == {"detail": "音频文件不存在"}
+        changed = await device.post("/api/strength", json={"strength": 70})
+        assert changed.json()["strength"] == 70
+        assert (await desktop.get("/api/state")).json()["strength"] == 70
+        assert (
+            await device.post("/api/pairing/token", json={"base_url": lan_url})
+        ).status_code == 403
+        assert (
+            await device.post("/api/file", json={"path": "fixtures/meeting.aiff"})
+        ).status_code == 403
+        assert (
+            await desktop.get("/api/state", headers={"Host": "attacker.example"})
+        ).status_code == 400
+        cross_origin = await device.post(
+            "/api/strength", json={"strength": 1}, headers={"Origin": "https://attacker.example"}
+        )
+        assert cross_origin.status_code == 403
+        assert (await device.post("/api/strength", data={"strength": "1"})).status_code == 415
+
+        ws_url = lan_url.replace("http", "ws", 1) + "/ws/events"
+        async with connect(ws_url, additional_headers={"Cookie": cookie.split(";", 1)[0]}) as ws:
+            first = json.loads(await ws.recv())
+            assert "event_id" in first
+            resumed_id = first["event_id"]
+        async with connect(
+            ws_url + "?last_event_id=" + resumed_id,
+            additional_headers={"Cookie": cookie.split(";", 1)[0]},
+        ) as ws:
+            resumed = json.loads(await ws.recv())
+            assert resumed["type"] == "strength"
+            assert resumed["strength"] == 70
+
+        async with device.stream("GET", "/events") as stream:
+            lines = stream.aiter_lines()
+            for _ in range(2):
+                assert (await anext(lines)).startswith("id: ")
+                assert (await anext(lines)).startswith("data: ")
+                assert await anext(lines) == ""
+            async with connect(
+                ws_url, additional_headers={"Cookie": cookie.split(";", 1)[0]}
+            ) as ws:
+                await ws.recv()
+                await ws.recv()
+                assert (await desktop.post("/api/pairing/revoke", json={})).status_code == 200
+                app.state.pipeline.bus.publish({"type": "strength", "strength": 71})
+                assert await anext(lines) == "id: "
+                event = json.loads((await anext(lines)).removeprefix("data: "))
+                assert event["type"] == "pairing_required"
+                assert await anext(lines) == ""
+                with pytest.raises(ConnectionClosedError) as error:
+                    await ws.recv()
+                assert error.value.rcvd.code == 1008
+        assert (await device.get("/api/state")).status_code == 401

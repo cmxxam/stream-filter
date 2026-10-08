@@ -1,7 +1,7 @@
 import asyncio
-import logging
 import time
 import uuid
+from contextlib import suppress
 
 from stream_filter.decision.cascade_router import CascadeRouter
 from stream_filter.decision.laya_engine import LayaEngine
@@ -14,16 +14,28 @@ from stream_filter.state.topic_tracker import TopicTracker
 
 
 class EventBus:
-    """进程内事件总线：界面订阅事件流，带历史回放，新订阅方不丢上下文。"""
+    """进程内事件总线：保留最近历史，支持游标续传与历史缺失提示。"""
 
     def __init__(self, history: int = 500):
+        if history < 1:
+            raise ValueError("事件历史容量必须大于零")
         self._subscribers: set[asyncio.Queue] = set()
         self._history: list[dict] = []
         self._history_max = history
+        self._stream_id = uuid.uuid4().hex
+        self._seq = 0
 
-    def subscribe(self) -> asyncio.Queue:
-        queue: asyncio.Queue = asyncio.Queue(maxsize=200)
-        for event in self._history:
+    def subscribe(self, last_event_id: str | None = None) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=self._history_max + 1)
+        start = 0
+        if last_event_id:
+            for index, event in enumerate(self._history):
+                if event["event_id"] == last_event_id:
+                    start = index + 1
+                    break
+            else:
+                queue.put_nowait(self._gap("cursor_unavailable"))
+        for event in self._history[start:]:
             queue.put_nowait(event)
         self._subscribers.add(queue)
         return queue
@@ -32,16 +44,28 @@ class EventBus:
         self._subscribers.discard(queue)
 
     def publish(self, event: dict) -> None:
+        self._seq += 1
+        event = {**event, "event_id": f"{self._stream_id}:{self._seq}"}
         self._history.append(event)
         if len(self._history) > self._history_max:
             self._history = self._history[-self._history_max :]
         for queue in list(self._subscribers):
-            try:
+            if queue.full():
+                # 慢设备重建最近视图，明确提示历史缺失，避免静默丢失行动项。
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait(self._gap("slow_consumer"))
+                for retained in self._history:
+                    queue.put_nowait(retained)
+            else:
                 queue.put_nowait(event)
-            except asyncio.QueueFull:
-                # 订阅方消费不动时丢最旧事件，保住实时性
-                _ = queue.get_nowait()
-                queue.put_nowait(event)
+
+    def _gap(self, reason: str) -> dict:
+        return {
+            "type": "stream_gap",
+            "reason": reason,
+            "retained": len(self._history),
+        }
 
 
 class FilterPipeline:
@@ -84,29 +108,47 @@ class FilterPipeline:
         self._timer_task = asyncio.create_task(self._timer_loop())
 
     async def stop(self) -> None:
-        for task in (self._timer_task, self._worker_task):
-            if task:
-                task.cancel()
-        await asyncio.gather(self._timer_task, self._worker_task, return_exceptions=True)
+        tasks = [task for task in (self._timer_task, self._worker_task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                raise result
 
     async def _decision_worker(self) -> None:
         while True:
             text = await self._decision_queue.get()
             try:
                 await self._decide(text)
-            except Exception as exc:
-                # 单段失败不能杀死 worker——那会让 drain() 永久挂起、整场会话停摆。
-                # 错误显式广播给 UI，推理侧的栈走日志。
-                logging.exception("片段决策失败：%s", text[:50])
-                self.bus.publish({"type": "decision_error", "text": text, "error": str(exc)})
             finally:
                 self._decision_queue.task_done()
 
     async def drain(self) -> None:
         """等决策队列清空。文件转写收尾时调用，保证统计完整。"""
-        await self._decision_queue.join()
+        if self._worker_task is None or self._timer_task is None:
+            raise RuntimeError("处理流程尚未启动")
+        joined = asyncio.create_task(self._decision_queue.join())
+        try:
+            done, _ = await asyncio.wait(
+                {joined, self._worker_task, self._timer_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in (self._worker_task, self._timer_task):
+                if task in done:
+                    await task
+                    raise RuntimeError("处理任务提前终止")
+            await joined
+        finally:
+            joined.cancel()
+            with suppress(asyncio.CancelledError):
+                await joined
 
     async def push_asr_event(self, event) -> None:
+        for task in (self._worker_task, self._timer_task):
+            if task is not None and task.done():
+                task.result()
+                raise RuntimeError("处理任务提前终止")
         if event.kind == "partial":
             self.bus.publish({"type": "partial", "text": event.text})
             return
@@ -154,8 +196,10 @@ class FilterPipeline:
                 await self._summarize()
 
     async def _summarize(self) -> None:
+        if not self.summarizer or self._summarizing:
+            return
         segments = self.slow.drain()
-        if not segments or not self.summarizer or self._summarizing:
+        if not segments:
             return
         self._summarizing = True
         try:
@@ -168,8 +212,6 @@ class FilterPipeline:
                     "stats": self.session.stats(),
                 }
             )
-        except Exception as exc:
-            self.bus.publish({"type": "summary_error", "error": str(exc)})
         finally:
             self._summarizing = False
 
@@ -184,6 +226,16 @@ class FilterPipeline:
     def set_strength(self, strength: int) -> dict:
         self.policy.set_strength(strength)
         return {"type": "strength", "strength": strength, "effective": self.policy.effective()}
+
+    def state(self) -> dict:
+        return {
+            "topics": self.tracker.topics,
+            "current_topic": self.tracker.current,
+            "strength": self.policy.strength,
+            "effective": self.policy.effective(),
+            "stats": self.session.stats(),
+            "summary_ready": self.summarizer is not None,
+        }
 
     def add_topic(self, name: str, description: str) -> dict:
         self.tracker.add_topic(name, description)
