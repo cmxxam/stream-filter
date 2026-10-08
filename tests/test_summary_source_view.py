@@ -54,6 +54,7 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                 await page.wait_for_function(
                     "document.querySelector('#conn').textContent === '已连接'"
                 )
+                await page.get_by_role("button", name="模型摘要", exact=True).click()
                 assert await page.get_by_role("button", name="暂停跟随", exact=True).count() == 1
                 await page.get_by_role("button", name="暂停跟随", exact=True).click()
                 for text in texts:
@@ -109,8 +110,8 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                 response = await request.value
                 assert response.status == 200
                 assert response.url.endswith("/segments?seq=1&seq=2")
-                await page.get_by_text(texts[0], exact=True).wait_for()
-                await page.get_by_text(texts[1], exact=True).wait_for()
+                await page.locator("#summary").get_by_text(texts[0], exact=True).wait_for()
+                await page.locator("#summary").get_by_text(texts[1], exact=True).wait_for()
                 assert await page.locator(".source-view li").count() == 2
                 assert (
                     await page.get_by_role("button", name="在原文中定位 #1", exact=True).count()

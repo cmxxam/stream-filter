@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
-final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1220, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -33,7 +33,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     func prepare() {
         guard !prepared else { return }
         prepared = true
-        window.title = "stream-filter"
+        window.title = "声页 · 录音阅读"
         let menu = NSMenu()
         let application = NSMenuItem()
         let actions = NSMenu()
@@ -75,6 +75,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         web.heightAnchor.constraint(greaterThanOrEqualToConstant: 500).isActive = true
         web.navigationDelegate = self
         web.uiDelegate = self
+        web.configuration.userContentController.add(self, name: "openAudio")
+        web.configuration.userContentController.add(self, name: "exportNotes")
         window.contentView = column
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -196,6 +198,26 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
 
     @objc func stopFile() { post("/api/audio/stop", body: [:]) }
 
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.host == "127.0.0.1" else { return }
+        if message.name == "openAudio" { openAudio() }
+        if message.name == "exportNotes" { exportNotes() }
+    }
+
+    func exportNotes() {
+        guard let endpoint = url else { return }
+        let chooser = NSSavePanel()
+        chooser.nameFieldStringValue = "声页转写记录.md"
+        chooser.allowedContentTypes = [UTType(filenameExtension: "md")!]
+        guard chooser.runModal() == .OK, let target = chooser.url else { return }
+        URLSession.shared.dataTask(with: endpoint.appendingPathComponent("api/export")) { data, response, error in
+            if let error { fatalError(error.localizedDescription) }
+            precondition((response as! HTTPURLResponse).statusCode == 200)
+            try! data!.write(to: target, options: .atomic)
+            Task { @MainActor in self.status.stringValue = "转写记录已保存" }
+        }.resume()
+    }
+
     func post(_ path: String, body: [String: Any]) {
         var request = URLRequest(url: url!.appendingPathComponent(path))
         request.httpMethod = "POST"
@@ -242,7 +264,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             const response = await requestFile(false);
             if (!response.ok) throw Error(await response.text());
             await done;
-            await new Promise(requestAnimationFrame);
+            await new Promise(resolve => setTimeout(resolve, 100));
             const lines = [...document.querySelectorAll('#transcript .line')];
             if (!lines.length) throw Error('没有实际转写');
             const again = new Promise((resolve, reject) => {
@@ -255,12 +277,18 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             const repeated = await requestFile(false);
             if (!repeated.ok) throw Error(await repeated.text());
             await again;
-            await new Promise(requestAnimationFrame);
+            await new Promise(resolve => setTimeout(resolve, 100));
             const repeatedCount = document.querySelectorAll('#transcript .line').length;
             if (repeatedCount <= lines.length) throw Error('第二次录音没有产生新转写');
             stream.close();
             const finalState = await (await fetch('/api/state')).json();
-            return JSON.stringify({title: document.title, count: lines.length, repeated_count: repeatedCount, text: lines.map(line => line.textContent).join('\n'), summary_ready: state.summary_ready, busy_status: busy.status, stopped: await stopped.json(), stats: finalState.stats});
+            if (finalState.stats.action_items < 1) throw Error('真实课堂任务没有标记');
+            const kept = [...document.querySelectorAll('#kept .kept-entry p')];
+            if (!kept.length) throw Error('没有保留原文');
+            const exported = await (await fetch('/api/export')).text();
+            if (!exported.includes(kept[0].textContent)) throw Error('导出缺少实际原文');
+            if (!exported.includes(' · 任务')) throw Error('导出缺少任务标记');
+            return JSON.stringify({title: document.title, count: lines.length, repeated_count: repeatedCount, text: lines.map(line => line.textContent).join('\n'), summary_ready: state.summary_ready, busy_status: busy.status, stopped: await stopped.json(), stats: finalState.stats, kept: kept.length, export_chars: exported.length});
             """#, arguments: ["path": path], in: nil, in: .page, completionHandler: { result in
                 switch result {
                 case .success(let value):

@@ -1,23 +1,26 @@
 import asyncio
 import json
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import PositiveInt
 
-from stream_filter.asr.file_source import FileAudioSource
+from stream_filter.asr.engine import AsrEvent
+from stream_filter.asr.file_transcriber import FileTranscriber
 from stream_filter.asr.whisper_live import WhisperLiveSession
 from stream_filter.config import load_config
+from stream_filter.decision.cascade_router import ACTION_INSTRUCTIONS, LEARNING_ACTION_INSTRUCTIONS
 from stream_filter.decision.laya_engine import LayaEngine
 from stream_filter.llm.summarizer import Summarizer
 from stream_filter.pipeline import FilterPipeline
 from stream_filter.server.auth import PairingMiddleware, connection_authorized
 from stream_filter.server.events import create_event_router
 from stream_filter.server.pairing import PairingManager, create_pairing_router
+from stream_filter.state.topic_tracker import TopicTracker
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
@@ -31,6 +34,7 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
 
     pipeline = FilterPipeline(config, engine, summarizer)
     asr = WhisperLiveSession(config["asr"])
+    file_asr = FileTranscriber(config["asr"])
     file_tasks: set[asyncio.Task] = set()
     audio_lock = asyncio.Lock()
 
@@ -156,36 +160,32 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
             path = REPO_ROOT / path
         if not path.exists():
             raise HTTPException(status_code=404, detail="音频文件不存在")
-        realtime = bool(body.get("realtime", False))
 
         async def run():
-            source = FileAudioSource(
-                str(path),
-                chunk_ms=config["asr"].get("chunk_ms", 100),
-                realtime=realtime,
+            pipeline.bus.publish({"type": "file_started", "name": path.name})
+            async for segments, offset, processed, duration in file_asr.chunks(str(path)):
+                for segment in segments:
+                    await pipeline.push_asr_event(
+                        AsrEvent(
+                            kind="line",
+                            text=segment["text"],
+                            start=offset + segment["start"],
+                            end=offset + segment["end"],
+                        )
+                    )
+                await pipeline.finish_input()
+                pipeline.bus.publish(
+                    {
+                        "type": "file_progress",
+                        "name": path.name,
+                        "processed": processed,
+                        "duration": duration,
+                        "stats": pipeline.session.stats(),
+                    }
+                )
+            pipeline.bus.publish(
+                {"type": "file_done", "name": path.name, "stats": pipeline.session.stats()}
             )
-            processor = asr.new_processor()
-            pump = None
-            try:
-                results = await processor.create_tasks()
-                pump = asyncio.create_task(forward_results(results))
-                async for chunk in source.chunks_async():
-                    await processor.process_audio(chunk)
-                await processor.process_audio(None)
-                await pump
-            finally:
-                try:
-                    if pump is not None:
-                        pump.cancel()
-                        with suppress(asyncio.CancelledError):
-                            await pump
-                finally:
-                    try:
-                        await processor.cleanup()
-                    finally:
-                        source.close()
-            await pipeline.drain()
-            pipeline.bus.publish({"type": "file_done", "path": str(path)})
 
         task = asyncio.create_task(run())
         file_tasks.add(task)
@@ -214,6 +214,45 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
 
     @app.get("/api/state")
     async def state():
+        return pipeline.state()
+
+    @app.get("/api/export")
+    async def export():
+        lines = ["# 转写与过滤记录", "", "## 保留原文", ""]
+        for record in pipeline.session.segments:
+            if record.decision.label != "filtered":
+                action = " · 任务" if record.decision.action_item else ""
+                lines.append(f"- [{record.seq}{action}] {record.text}")
+        lines.extend(["", "## 完整转写", ""])
+        for record in pipeline.session.segments:
+            label = "过滤" if record.decision.label == "filtered" else "保留"
+            if record.decision.action_item:
+                label += " · 任务"
+            lines.append(f"- [{record.seq} · {label}] {record.text}")
+        return Response(
+            "\n".join(lines),
+            media_type="text/markdown",
+            headers={"Content-Disposition": 'attachment; filename="stream-filter.md"'},
+        )
+
+    @app.post("/api/profile")
+    async def profile(body: dict):
+        if file_tasks or audio_lock.locked():
+            raise HTTPException(status_code=409, detail="请先停止音频，再修改阅读场景")
+        profiles = {
+            "learning": {
+                "课程内容": "课程知识、概念定义、原理解释、例题、复习、学习要求和课堂讨论"
+            },
+            "meeting": config["session"].get("meeting_topics", config["session"]["topics"]),
+        }
+        if body.get("profile") not in profiles:
+            raise HTTPException(status_code=422, detail="阅读场景无效")
+        pipeline.tracker = TopicTracker(profiles[body["profile"]])
+        pipeline.router.action_instructions = (
+            LEARNING_ACTION_INSTRUCTIONS if body["profile"] == "learning" else ACTION_INSTRUCTIONS
+        )
+        pipeline.bus.publish({"type": "topics", "topics": pipeline.tracker.topics})
+        pipeline.bus.publish({"type": "topic_switch", "to": pipeline.tracker.current})
         return pipeline.state()
 
     @app.get("/api/sessions/{session_id}/segments")

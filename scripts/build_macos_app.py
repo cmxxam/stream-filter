@@ -1,3 +1,4 @@
+import argparse
 import os
 import platform
 import plistlib
@@ -13,6 +14,9 @@ BUILD = ROOT / "build/desktop"
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reuse-runtime", action="store_true")
+    args = parser.parse_args()
     if sys.platform != "darwin":
         raise RuntimeError("macOS 应用构建需要 macOS")
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -69,8 +73,14 @@ def main():
     ):
         command.extend(["--collect-all", package])
     command.append(str(ROOT / "scripts/desktop_runtime.py"))
-    subprocess.run(command, cwd=ROOT, check=True)
+    if args.reuse_runtime:
+        if not (BUILD / "runtime/StreamFilterRuntime/StreamFilterRuntime").is_file():
+            raise FileNotFoundError("尚未构建应用运行环境")
+    else:
+        subprocess.run(command, cwd=ROOT, check=True)
     app = BUILD / "Stream Filter.app"
+    if app.exists():
+        shutil.rmtree(app)
     executable = app / "Contents/MacOS/StreamFilter"
     executable.parent.mkdir(parents=True, exist_ok=True)
     resources = app / "Contents/Resources"

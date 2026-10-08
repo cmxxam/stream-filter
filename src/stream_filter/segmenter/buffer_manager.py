@@ -82,3 +82,7 @@ class BufferManager:
     @property
     def pending(self) -> str:
         return self._pending
+
+    def finish(self) -> list[str]:
+        text, self._pending = self._pending, ""
+        return [text] if text.strip() else []

@@ -13,6 +13,42 @@ import { createTranscriptView } from "./transcript-view.js";
   });
   const conn = $("conn");
   let currentTopic = "";
+  const kept = $("kept");
+  function audioStatus(text) { $("audio-status").textContent = text; }
+  function timeLabel(seconds) {
+    return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+  }
+  $("choose-audio").hidden = !window.webkit?.messageHandlers?.openAudio;
+  $("choose-audio").addEventListener("click", () => window.webkit.messageHandlers.openAudio.postMessage({}));
+  $("export-notes").addEventListener("click", () => {
+    if (window.webkit?.messageHandlers?.exportNotes) {
+      window.webkit.messageHandlers.exportNotes.postMessage({});
+    } else {
+      const link = document.createElement("a");
+      link.href = "/api/export";
+      link.download = "stream-filter.md";
+      link.click();
+    }
+  });
+  $("stop-audio").addEventListener("click", async () => {
+    audioStatus("正在停止，等待当前识别完成…");
+    const response = await fetch("/api/audio/stop", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    if (!response.ok) throw Error(await response.text());
+    audioStatus("已停止，可导入其他录音");
+  });
+  for (const name of ["kept", "summary"]) {
+    $("show-" + name).addEventListener("click", () => {
+      kept.hidden = name !== "kept";
+      summary.hidden = name !== "summary";
+      $("show-kept").setAttribute("aria-pressed", String(name === "kept"));
+      $("show-summary").setAttribute("aria-pressed", String(name === "summary"));
+    });
+  }
+  $("reading-profile").addEventListener("change", async (event) => {
+    const response = await fetch("/api/profile", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({profile: event.target.value})});
+    if (!response.ok) { audioStatus((await response.json()).detail); return; }
+    audioStatus("阅读场景已更新，随后处理的内容使用新话题");
+  });
 
   function fmtPct(x) { return Math.round(x * 100) + "%"; }
 
@@ -48,6 +84,7 @@ import { createTranscriptView } from "./transcript-view.js";
         transcript.replaceChildren();
         transcriptView.reset();
         decisionLog.replaceChildren();
+        kept.replaceChildren();
         partial.textContent = "";
         summary.textContent = "等待摘要更新…";
         $("latency").textContent = "— ms";
@@ -82,13 +119,31 @@ import { createTranscriptView } from "./transcript-view.js";
         break;
       case "file_done":
         conn.textContent = "文件转写完成";
+        audioStatus("处理完成，可以阅读或导出全部记录");
+        $("reading-profile").disabled = false;
+        break;
+      case "file_started":
+        $("audio-name").textContent = event.name;
+        $("audio-progress").removeAttribute("value");
+        $("audio-time").textContent = "正在识别";
+        $("reading-profile").disabled = true;
+        audioStatus("正在识别录音，首段内容处理后会出现");
+        break;
+      case "file_progress":
+        $("audio-progress").value = event.processed / event.duration;
+        $("audio-time").textContent = timeLabel(event.processed) + " / " + timeLabel(event.duration);
+        audioStatus("已处理 " + event.stats.segments + " 个片段，过滤 " + event.stats.filtered + " 个");
         break;
       case "audio_stopped":
         conn.textContent = "音频转写已停止";
+        $("reading-profile").disabled = false;
+        audioStatus("已停止，已识别内容可以导出");
         break;
       case "audio_error":
         conn.textContent = "音频处理失败：" + event.error;
         conn.className = "conn err";
+        $("reading-profile").disabled = false;
+        audioStatus("处理失败：" + event.error);
         break;
     }
   }
@@ -105,6 +160,19 @@ import { createTranscriptView } from "./transcript-view.js";
     transcript.appendChild(line);
     while (transcript.children.length > 300) transcript.removeChild(transcript.firstChild);
     transcriptView.added(line, event);
+    if (event.label !== "filtered") {
+      if (kept.querySelector(".empty-copy")) kept.replaceChildren();
+      const entry = document.createElement("article");
+      entry.className = "kept-entry";
+      const label = document.createElement("button");
+      label.textContent = "原句 " + event.seq;
+      label.addEventListener("click", () => transcriptView.locate(event.session_id, event.seq));
+      const text = document.createElement("p");
+      text.textContent = event.text;
+      entry.append(label, text);
+      kept.appendChild(entry);
+      while (kept.children.length > 300) kept.firstChild.remove();
+    }
 
     const row = document.createElement("div");
     row.className = "row";
@@ -229,6 +297,7 @@ import { createTranscriptView } from "./transcript-view.js";
     renderTopics();
     $("strength").value = state.strength;
     $("strength-value").textContent = state.strength;
+    $("reading-profile").value = Object.hasOwn(state.topics, "课程内容") ? "learning" : "meeting";
     if (!state.summary_ready) {
       summary.textContent = "摘要未启用。可以在应用启动设置中选择摘要服务。";
     }
@@ -303,9 +372,9 @@ import { createTranscriptView } from "./transcript-view.js";
     fetch("/api/file", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, realtime: true }),
-    }).then((r) => r.json()).then((resp) => {
-      if (resp.error) conn.textContent = resp.error;
+      body: JSON.stringify({ path, realtime: false }),
+    }).then(async (response) => {
+      if (!response.ok) audioStatus((await response.json()).detail);
     });
   });
 

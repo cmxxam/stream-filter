@@ -3,23 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>stream-filter · 实时语义过滤</title>
+<title>声页 · 录音阅读</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="brand">stream-filter<span>会议阅读工作区</span></div>
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 13v6m6-12v18m5-22v26m5-19v12m6-9v6"/></svg>声页<span>让录音成为可读的内容</span></div>
     <div class="conn" id="conn" role="status">连接中…</div>
     <div class="spacer"></div>
+    <button id="choose-audio" class="primary" hidden>导入录音</button>
+    <button id="stop-audio">停止处理</button>
+    <button id="export-notes">导出记录</button>
   </header>
+  <div class="recording-strip" aria-live="polite">
+    <div><span class="recording-icon">音频</span><strong id="audio-name">等待导入录音</strong><span id="audio-status">选择课堂或会议录音，开始转写与过滤</span></div>
+    <progress id="audio-progress" max="1" value="0" aria-label="已完成的音频处理进度"></progress>
+    <span id="audio-time">尚未开始</span>
+  </div>
   <details class="audio-input" id="audio-input">
     <summary>音频输入</summary>
     <div class="input-controls">
       <button id="btn-mic">开始麦克风</button>
       <label for="file-path">音频文件路径</label>
       <input type="text" id="file-path" placeholder="例如 fixtures/meeting.aiff">
-      <button id="btn-file">播放音频文件</button>
+      <button id="btn-file">开始处理文件</button>
     </div>
   </details>
   <p id="stream-warning" role="status" hidden></p>
@@ -27,7 +35,7 @@
   <main>
     <section class="left">
       <div class="panel-head">
-        <h1>会议原文</h1>
+        <h1>录音原文</h1>
         <span class="partial-hint" id="partial"></span>
       </div>
       <div class="reading-controls">
@@ -63,12 +71,16 @@
         <button id="pairing-revoke">撤销全部手机配对</button>
       </details>
       <div class="card summary-card">
-        <h2>会议摘要</h2>
-        <p class="panel-description">查看要点与行动项，展开原句核对出处。</p>
-        <div id="summary" class="scroll summary"><span class="dim">等待足够内容后生成…</span></div>
+        <h2>重点阅读</h2>
+        <p class="panel-description">汇集当前保留的原句，完整记录可导出。</p>
+        <div class="reading-tabs"><button id="show-kept" aria-pressed="true">保留原文</button><button id="show-summary" aria-pressed="false">模型摘要</button></div>
+        <div id="kept" class="scroll"><p class="empty-copy">处理后，保留的原句会在这里汇集。导出的记录包含完整转写。</p></div>
+        <div id="summary" class="scroll summary" hidden><span class="dim">等待足够内容后生成…</span></div>
       </div>
       <details class="card topic-card" open>
-        <summary>会议话题</summary>
+        <summary>阅读场景与话题</summary>
+        <label for="reading-profile">阅读场景</label>
+        <select id="reading-profile"><option value="learning">课堂学习</option><option value="meeting">会议讨论</option></select>
         <div id="current-topic" class="current-topic">—</div>
         <div id="topics" class="topics"></div>
         <form id="topic-form">

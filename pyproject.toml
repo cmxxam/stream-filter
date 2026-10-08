@@ -5,6 +5,9 @@ description = "流式视频实时语义过滤与学习辅助系统"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "numpy>=1.26",
+    "scipy>=1.12",
+    "faster-whisper>=1.1",
+    "av>=16,<19",
     "onnxruntime>=1.30",
     "tokenizers>=0.20",
     "fastapi>=0.115",

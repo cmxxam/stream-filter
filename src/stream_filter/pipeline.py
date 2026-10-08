@@ -3,7 +3,7 @@ import time
 import uuid
 from contextlib import suppress
 
-from stream_filter.decision.cascade_router import CascadeRouter
+from stream_filter.decision.cascade_router import ACTION_INSTRUCTIONS, CascadeRouter
 from stream_filter.decision.laya_engine import LayaEngine
 from stream_filter.filter.buffers import FastBuffer, KeptSegment, SlowBuffer
 from stream_filter.filter.threshold_policy import ThresholdPolicy
@@ -86,7 +86,9 @@ class FilterPipeline:
         thresholds = thresholds or load_thresholds()
         self.config = config
         self.engine = engine
-        self.router = CascadeRouter(engine, thresholds)
+        self.router = CascadeRouter(
+            engine, thresholds, config["session"].get("action_instructions", ACTION_INSTRUCTIONS)
+        )
         self.policy = ThresholdPolicy(thresholds)
         self.summarizer = summarizer
         self.segmenter = BufferManager(config["segmenter"])
@@ -143,6 +145,11 @@ class FilterPipeline:
             joined.cancel()
             with suppress(asyncio.CancelledError):
                 await joined
+
+    async def finish_input(self) -> None:
+        for text in self.segmenter.finish():
+            self._decision_queue.put_nowait(text)
+        await self.drain()
 
     async def push_asr_event(self, event) -> None:
         for task in (self._worker_task, self._timer_task):

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import multiprocessing
 import os
 import socket
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 import uvicorn
 
 from stream_filter.config import REPO_ROOT, load_config
+from stream_filter.decision.cascade_router import LEARNING_ACTION_INSTRUCTIONS
 from stream_filter.server.app import create_app
 
 
@@ -16,6 +18,11 @@ async def serve(args):
     frozen = getattr(sys, "frozen", False)
     root = Path(sys._MEIPASS) if frozen else REPO_ROOT
     config = load_config(root)
+    config["session"]["meeting_topics"] = dict(config["session"]["topics"])
+    config["session"]["action_instructions"] = LEARNING_ACTION_INSTRUCTIONS
+    config["session"]["topics"] = {
+        "课程内容": "课程知识、概念定义、原理解释、例题、复习、学习要求和课堂讨论"
+    }
     if frozen:
         for name in ("model_path", "tokenizer_path", "config_path"):
             config["decision"][name] = str(root / config["decision"][name])
@@ -61,6 +68,7 @@ async def serve(args):
 
 
 def main():
+    multiprocessing.freeze_support()
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("off", "api", "ollama"), default="off")
     parser.add_argument("--model")
