@@ -52,6 +52,7 @@ WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15
 ```json
 {
   "type": "decision",
+  "session_id": "current-session",
   "seq": 12,
   "text": "周五之前把标注数据整理到五百条。",
   "label": "high_value",
@@ -76,12 +77,48 @@ WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15
 `label` 取值：`high_value` / `normal` / `filtered`。`density` 的概率数组与
 0-10 量表下标对应。
 
+### summary（结构化纪要与原句来源）
+
+```json
+{
+  "type": "summary",
+  "session_id": "current-session",
+  "summary_id": "unique-summary-id",
+  "summary": "【要点】\n- 标注目标为五百条。\n【行动项】\n- 提交五百条标注。（负责人：未说明；期限：周五之前）",
+  "covered": [12],
+  "items": [{"content": "标注目标为五百条。", "source_seqs": [12]}],
+  "actions": [
+    {"content": "提交五百条标注。", "source_seqs": [12], "owner": null, "deadline": "周五之前"}
+  ],
+  "stats": {"segments": 12, "filtered": 3, "high_value": 2, "action_items": 1, "char_reduction": 0.25}
+}
+```
+
+`summary` 保留文本兼容性；每条 `items`、`actions` 的 `content` 非空，`source_seqs`
+必须为本次实际模型输入中的正整数编号，不允许空列表或重复编号。
+行动项的 `owner`、`deadline` 必须存在；原文未说明时为 null，相对期限保留原文。
+客户端将 null 显示为“未说明”，使用 session_id 和 seq 查询原句。
+
+`covered` 列出实际发送给模型的全部片段，与每条引用的 source_seqs 分开。
+`filter.history_tokens` 当前按字符预算计算，包含实际输入 JSON 的编号、正文、话题、
+标记及转义字符，按最近完整片段选择；最新单句超预算时直接失败，不截断原句。
+未知字段、不完整 JSON、无效来源、空纪要和超出 `llm.summary_max_chars` 的纪要
+均报错，不截断返回 JSON，不自动重试或替代内容。
+
+API 提供方必须支持严格 JSON schema `response_format`；本机 Ollama 使用 `format`
+传递同一 schema。不支持协议的服务直接返回错误。
+协议依据：[OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)、
+[Ollama Structured Outputs](https://docs.ollama.com/capabilities/structured-outputs)。
+结构与编号校验不证明语义忠实度；真实 API/Ollama 输出仍需按 T003 验收。
+
+当前会话和纪要仅保存在运行进程中，重启后原句与来源查询不可恢复；持久化由 T005 完成。
+
 ### 其余事件
 
 | type | 字段 | 说明 |
 |---|---|---|
 | partial | text | ASR 未稳定的中间文本 |
-| summary | summary, covered, stats | 摘要文本、覆盖的 seq 列表、会话统计 |
+| summary | session_id, summary_id, summary, covered, items, actions, stats | 结构化纪要、实际输入及逐条来源 |
 | topic_switch | from, to | 话题确认切换 |
 | topics | topics | 当前话题表（增补后广播） |
 | strength | strength, effective | 滑块变更后的生效阈值 |
@@ -104,10 +141,15 @@ WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15
 
 | 方法与路径 | 请求体 | 返回 |
 |---|---|---|
-| GET /api/state | — | topics、current_topic、strength、effective、stats、summary_ready |
+| GET /api/state | — | session_id、topics、current_topic、strength、effective、stats、summary_ready |
+| GET /api/sessions/{session_id}/segments?seq=12&seq=13 | — | session_id、segments；每条含 seq、text、created_at |
 | POST /api/strength | {"strength": 0-100} | 生效后的强度 |
 | POST /api/topics | {"name": "...", "description": "..."} | 话题表 |
 | POST /api/file | {"path": "音频路径", "realtime": false} | 启动文件转写（相对路径按仓库根解析） |
+
+来源查询仅支持当前运行会话，必须提供 1–100 个正整数 `seq`，按查询顺序返回原句。
+非法或缺失编号参数返回 422；任一编号不存在或会话不匹配返回 404，整个请求失败。
+未配对设备返回 401；来源查询不绕过配对权限。历史分页由 T005 扩展。
 
 ## Python 内嵌
 

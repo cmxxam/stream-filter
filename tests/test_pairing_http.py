@@ -10,6 +10,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedError, InvalidStatus
 
 from stream_filter.config import load_config
+from stream_filter.decision.cascade_router import SegmentDecision
 from stream_filter.server.app import create_app
 from stream_filter.server.pairing import COOKIE_NAME, lan_addresses
 
@@ -74,6 +75,12 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
         assert (await device.get("/api/pairing/status")).json() == {"local": False, "paired": False}
         assert (await device.get("/")).status_code == 303
         assert (await device.get("/api/state")).status_code == 401
+        session_id = app.state.pipeline.state()["session_id"]
+        record = app.state.pipeline.session.record(
+            "周五前提交标注。", SegmentDecision("normal", "项目进度", 4.0, 0.2, False), 123.0
+        )
+        source_url = f"/api/sessions/{session_id}/segments?seq={record.seq}"
+        assert (await device.get(source_url)).status_code == 401
         assert (await device.get("/events")).status_code == 401
         assert (await device.get("/static/app.js")).status_code == 401
         assert (await device.get("/pair")).status_code == 200
@@ -97,6 +104,16 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
         assert repeated.status_code == 401
 
         assert (await device.get("/api/state")).status_code == 200
+        assert (await desktop.get("/api/state")).json()["session_id"] == session_id
+        source = await device.get(source_url)
+        assert source.status_code == 200
+        assert source.json() == {
+            "session_id": session_id,
+            "segments": [{"seq": 1, "text": "周五前提交标注。", "created_at": 123.0}],
+        }
+        assert (await device.get(f"/api/sessions/{session_id}/segments?seq=999")).status_code == 404
+        assert (await device.get("/api/sessions/another-session/segments?seq=1")).status_code == 404
+        assert (await device.get(f"/api/sessions/{session_id}/segments?seq=0")).status_code == 422
         missing_file = await desktop.post(
             "/api/file", json={"path": "fixtures/nonexistent-rules-audit.wav"}
         )

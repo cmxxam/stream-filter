@@ -18,12 +18,16 @@ class ApiAdapter:
                 f"未设置 {key_env}，LLM 摘要不可用。设置后重启服务，或在 config 里切换 provider 为 ollama"
             )
 
-    def chat(self, system: str, user: str, max_chars: int) -> str:
+    def chat(self, system: str, user: str, schema: dict) -> str:
         response = httpx.post(
             self.base_url + "/chat/completions",
             headers={"Authorization": f"Bearer {self.api_key}"},
             json={
                 "model": self.model,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "meeting_summary", "strict": True, "schema": schema},
+                },
                 "messages": [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
@@ -32,7 +36,13 @@ class ApiAdapter:
             timeout=self.timeout_s,
         )
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        if not content.strip():
+        choice = response.json()["choices"][0]
+        if choice["finish_reason"] != "stop":
+            raise ValueError("LLM 未完整生成纪要")
+        message = choice["message"]
+        if message.get("refusal"):
+            raise ValueError("LLM 拒绝生成纪要")
+        content = message["content"]
+        if not isinstance(content, str) or not content.strip():
             raise ValueError("LLM 返回了空摘要")
-        return content[:max_chars]
+        return content

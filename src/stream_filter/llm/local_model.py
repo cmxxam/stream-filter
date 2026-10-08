@@ -9,12 +9,14 @@ class OllamaAdapter:
         self.model = ollama_config["model"]
         self.timeout_s = ollama_config.get("timeout_s", 120)
 
-    def chat(self, system: str, user: str, max_chars: int) -> str:
+    def chat(self, system: str, user: str, schema: dict) -> str:
         response = httpx.post(
             self.host + "/api/chat",
             json={
                 "model": self.model,
                 "stream": False,
+                "format": schema,
+                "options": {"temperature": 0},
                 "messages": [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
@@ -23,7 +25,10 @@ class OllamaAdapter:
             timeout=self.timeout_s,
         )
         response.raise_for_status()
-        content = response.json()["message"]["content"]
-        if not content.strip():
+        payload = response.json()
+        if payload["done"] is not True or payload.get("done_reason") == "length":
+            raise ValueError("Ollama 未完整生成纪要")
+        content = payload["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
             raise ValueError("Ollama 返回了空摘要")
-        return content[:max_chars]
+        return content
