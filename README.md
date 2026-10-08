@@ -26,12 +26,12 @@ LLM 摘要之前，插入一层本地决策模型 Laya，对每个语义单元�
    尚无独立 MLX 运行时对照测试。
 
 **4. 过滤过程透明、决定权可收回。** 被滤句变灰并标注原因（话题偏离/密度不足/
-   低置信度放行），每个判定附带三层概率明细；低置信度一律保守放行，宁可多留
-   一句废话不漏一句要点；过滤强度滑块实时改变保留阈值。
+   信息密度阈值），每个判定附带三层概率明细；低置信度时保守放行，
+   过滤强度滑块实时改变保留阈值。用户可以看到每段为何被保留或过滤。
 
 **5. 决策与摄入解耦的流式架构。** ASR 事件流、语义分片、三原语推理、摘要生成
-   四级以异步队列衔接，推理耗时不阻塞转写摄入；快慢双缓冲让 UI 实时刷新而
-   LLM 异步攒批，话题切换自动触发分段摘要。
+   摄入与决策通过异步队列分开，推理在线程中执行；快缓冲用于界面显示，
+   慢缓冲按条数、时间和话题切换触发摘要，避免每句话都请求摘要模型。
 
 **6. 双设备副屏形态（开发中）。** 手机零计算，只作为电脑服务的远程界面：电脑
    用系统音频回环捕获会议声音（不占麦克风、不抢焦点），手机扫码即得同频实时
@@ -56,6 +56,43 @@ flowchart LR
 
 模块细节与运行时扩展方式见 [docs/architecture.md](docs/architecture.md)，
 对外接口协议（SSE / WebSocket / REST）见 [docs/api.md](docs/api.md)。
+
+## 当前功能与开发状态
+
+| 能力 | 当前状态 | 使用说明 |
+|---|---|---|
+| 音频文件输入 | 已实现 | 支持 soundfile 可读取的格式，转换为 16 kHz 单声道 PCM16 |
+| 浏览器麦克风 | 已实现通道 | 需要浏览器授予权限及安全上下文，实机录音仍待验收 |
+| 语义分片与 Laya 决策 | 已实现 | 三原语概率、过滤依据、低置信度保留、实时强度调节 |
+| 摘要 | 已实现 API/Ollama 适配 | 当前默认 API；选择本机 Ollama 后本地生成 |
+| 手机配对 | 已实现 | 二维码、一次性邀请、限时设备凭据、电脑撤销 |
+| 事件续传 | 已实现 | SSE/WebSocket 补发内存保留事件，历史缺失明确提示 |
+| 系统声音捕获 | 待开发 | A 负责 macOS，B 负责 Windows，Linux 等待验收环境 |
+| 手机排版、PWA | 待开发与实机验收 | 配对后的现有页面可访问，完整手机交互归 T004 |
+| 摘要逐条来源 | 待开发 | T003 为每条要点和行动项关联原句 |
+| 收藏、会话历史、账号 | 待开发 | T005/T010 实现 SQLite 保存、历史、导出和账号隔离 |
+
+实时浏览器界面已存在；持续跟上真实会议的速度、手机后台行为和摘要质量
+需要各自验收，协议测试不能代替这些结果。
+
+## 文件回放实测（2026-10-07）
+
+Apple M1 / 8GB，Whisper small 与 Laya fp16 ONNX。输入为 102.021 秒中文组会合成音频。
+测试覆盖文件转写、分片与决策，终端入口未启用摘要。
+完整逐段输出和原始结束统计见 [历史回放记录](docs/evaluation-20261007.md)。
+
+| 指标 | 历史运行结果 |
+|---|---|
+| 语义片段 | 26 段 |
+| 过滤 / 高价值 | 7 段 / 2 段 |
+| 行动项标记 | 1 条，尚非人工标注的召回指标 |
+| 输入字符压缩 | 26% |
+| 逐段决策耗时 | 2783–14485 ms，存在长尾 |
+| ASR 会话耗时 | 870.867 秒，包括处理与等待 |
+
+食堂闲聊被过滤，宠物片段因低置信度保留；带期限的任务文本得到保留，
+但没有全部标记为行动项。记录也包含实质内容被过滤、错字与句子碎片。
+这组历史数据用于诊断和复测，当前版本尚需以同批输入重新验证实时性能与质量。
 
 ## 评测要求
 
@@ -85,43 +122,146 @@ flowchart LR
 
 ## 快速开始
 
-需要 Python 3.11-3.13；音频读取依赖 libsndfile。安装系统与项目依赖后，
-在已激活的 Python 环境中运行以下命令。
+### 1. 创建开发环境
+
+需要 Python 3.11–3.13，下面使用 Python 3.12。在项目根目录执行。
+macOS/Linux：
+
+```bash
+python3.12 -m venv env
+source env/bin/activate
+```
+
+Windows PowerShell：
+
+```powershell
+py -3.12 -m venv env
+.\env\Scripts\Activate.ps1
+```
+
+Windows 的 cmd 可以使用 `env\Scripts\activate.bat` 激活。
+环境创建与激活方式见 [Python venv 文档](https://docs.python.org/3/library/venv.html)。
+后续命令均在激活后的环境中执行。
 
 ```bash
 python -m pip install -e ".[dev]"
 python scripts/download_models.py
 ```
 
+决策模型下载至 `models/fp16/`，包含 ONNX 图、tokenizer 和温度配置，
+使用 `--variant int8` 可下载另一导出；切换时需同步配置中的变体和全部模型路径。
+首次 ASR 初始化还会下载 Whisper 模型，因此准备模型时需要网络。
+音频读取使用 soundfile；其常见平台 wheel 包含 libsndfile，
+从源码安装或平台不匹配时需安装系统 libsndfile，见
+[soundfile 安装说明](https://python-soundfile.readthedocs.io/en/latest/#installation)。
+
+### 2. 配置摘要
+
 服务启动前须配置摘要提供方；API 缺少凭据时直接报错：
 
 ```bash
 export OPENAI_BASE_URL=https://你的兼容网关/v1
 export OPENAI_API_KEY=sk-...
-# 或者本机 Ollama：config/default.yaml 里 llm.provider 改为 ollama
 ```
+
+Windows PowerShell 使用：
+
+```powershell
+$env:OPENAI_BASE_URL = "https://你的兼容网关/v1"
+$env:OPENAI_API_KEY = "你的API密钥"
+```
+
+API 模型与超时配置位于 `config/default.yaml` 的 `llm.api`。
+使用本机摘要时，按 [Ollama 官方说明](https://docs.ollama.com/quickstart) 安装并启动服务，
+准备当前配置的模型：
+
+```bash
+ollama pull qwen2.5:7b
+```
+
+将 `config/default.yaml` 中 `llm.provider` 改为 `ollama`，并核对
+`llm.ollama.host` 和 `llm.ollama.model`；当前默认模型为 qwen2.5:7b。
+计划中的 1.5B–3B 模型仍需 M4 质量评测，未被设为默认配置。
+
+### 3. 启动与输入音频
 
 跑起来：
 
 ```bash
-# 终端 demo：对音频文件跑完整链路，逐段输出判定
+# 终端文件转写与过滤，输出每段判定和统计
 python -m stream_filter.cli fixtures/meeting.aiff
 
 # Web 界面：浏览器打开 http://127.0.0.1:8300
 python scripts/serve.py
 ```
 
-首次运行会自动下载 whisper small 模型（约 461MB）。测试音频可以用 fixtures 里的
-文案重新生成：
+浏览器打开 `http://127.0.0.1:8300`。配置话题和过滤强度后，选择本地文件输入，
+或在浏览器授予麦克风权限。服务器读取的文件路径属于运行服务的电脑，
+手机配对设备不能调用本机文件读取接口。
+
+终端入口不启用摘要；Web 服务按摘要配置生成纪要。
+加 `--realtime` 可按音频时长回放，默认按文件读取速度送入：
+
+```bash
+python -m stream_filter.cli fixtures/meeting.aiff --realtime
+```
+
+测试音频不随仓库提交。可以提供自己的 WAV/AIFF 等音频，或在 macOS 使用
+`fixtures/meeting_transcript.txt` 生成示例：
 
 ```bash
 grep -v '^#' fixtures/meeting_transcript.txt | sed '/^$/d' | say -v Tingting -o fixtures/meeting.aiff
 ```
 
+### 4. 手机配对
+
 电脑页面的“手机配对”区域可以选择本机局域网地址并生成二维码，手机连接同一
 局域网后扫码，获得有期限的设备会话。电脑可以撤销全部设备；未配对设备无法读取
 转写或操作服务。配对凭据当前保存在内存，服务重启后重新配对。手机排版、PWA、
 收藏与历史保存仍按开发计划继续实现；当前默认局域网 HTTP 没有传输加密。
+
+邀请默认 5 分钟有效，一次使用后失效；设备会话默认 12 小时。
+浏览器短暂断线可续传最近 500 条内存事件；超过范围或服务重启后显示历史缺失。
+电脑和手机需在可互通的局域网中，访客网络隔离或系统防火墙可能阻止连接。
+本机麦克风可在 localhost 使用；手机的普通局域网 HTTP 地址不满足部分浏览器功能的
+安全上下文要求，PWA 和亮屏保持需按 T004 的 HTTPS 与实机条件验收。
+
+## 配置与接口
+
+| 文件 | 用途 |
+|---|---|
+| config/default.yaml | ASR、分片、模型、缓冲、摘要、话题、服务地址与配对有效期 |
+| config/thresholds.yaml | 话题偏离、行动项与密度阈值、低置信度规则、滑块范围 |
+| config/platform/ | 可选 macos/windows/linux 配置覆盖，与默认配置按键合并 |
+
+`decision.model_path` 等相对路径按仓库根解析；服务默认监听 `0.0.0.0:8300`。
+电脑以环回地址访问管理入口，局域网设备必须配对。
+GET `/events` 与 `/ws/events` 消费事件，`/ws/audio` 接收 PCM，REST 提供状态、强度和话题操作。
+字段、认证、错误和续传语义见 [接口协议](docs/api.md)。
+
+## 测试与复现
+
+```bash
+python -m ruff check src tests scripts
+python -m ruff format --check src tests scripts
+python -m pytest tests/ -m "not models"
+python -m pytest tests/
+```
+
+模型级测试需要已下载的 `models/fp16/`；缺少模型时部分测试会跳过。
+真实局域网配对测试需要已连接的 IPv4 局域网接口及允许本机监听端口。
+当前固定 ONNX 基准只读，不会在测试期间生成预期答案。
+测试覆盖分片、阈值、话题、文件幅值、模型回归、错误传播、事件续传及真实 HTTP/SSE/WebSocket。
+完整测试通过仍需结合实际会议、手机和摘要评测判断产品能力。
+
+## 已知限制
+
+- 当前事件和配对在进程内存，重启后需重新配对，旧事件无法全部恢复。
+- 当前 ONNX 逐题推理，历史回放有长尾；模型输出概率也不保证识别所有行动项。
+- ASR 错字与碎片会影响过滤结果，低置信度保留会同时保留部分闲聊。
+- 文件转写异常路径已有资源清理；真实播放中断和摘要服务断网的时序仍待专项验收。
+- 系统捕获、摘要逐条来源、收藏、SQLite、账号和完整 PWA 按任务书继续开发。
+- API 摘要会发送筛选后的文本到配置的服务；选择本机 Ollama 时摘要在本机执行。
 
 本机处理入口在加载推理模块前设置 `ORT_DISABLE_TELEMETRY=1`，依照
 [ONNX Runtime 1.30 隐私文档](https://raw.githubusercontent.com/microsoft/onnxruntime/v1.30.0/docs/Privacy.md)
@@ -138,6 +278,7 @@ grep -v '^#' fixtures/meeting_transcript.txt | sed '/^$/d' | say -v Tingting -o 
 | src/stream_filter/filter | 阈值策略与双缓冲 |
 | src/stream_filter/llm | 摘要与提供方适配 |
 | src/stream_filter/state | 会话与话题状态 |
+| src/stream_filter/pipeline.py、cli.py | 链路编排、事件总线和终端入口 |
 | src/stream_filter/server | 服务与页面 |
 | config、scripts | 配置、模型下载与启动 |
 | tests、fixtures、docs | 测试、音频文案与项目文档 |
