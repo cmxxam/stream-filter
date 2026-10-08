@@ -2,10 +2,12 @@ import asyncio
 import json
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import PositiveInt
 
 from stream_filter.asr.file_source import FileAudioSource
 from stream_filter.asr.whisper_live import WhisperLiveSession
@@ -179,6 +181,16 @@ def create_app(config: dict | None = None) -> FastAPI:
     @app.get("/api/state")
     async def state():
         return pipeline.state()
+
+    @app.get("/api/sessions/{session_id}/segments")
+    async def sources(
+        session_id: str,
+        seq: Annotated[list[PositiveInt], Query(min_length=1, max_length=100)],
+    ):
+        records = pipeline.sources(session_id, seq)
+        if records is None:
+            raise HTTPException(status_code=404, detail="会话或来源编号不存在")
+        return {"session_id": session_id, "segments": records}
 
     @app.post("/api/strength")
     async def set_strength(body: dict):

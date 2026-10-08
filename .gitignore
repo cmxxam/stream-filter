@@ -1,5 +1,5 @@
 # 中间产物与本地环境
-.venv/
+.venv
 env/
 __pycache__/
 *.pyc
@@ -10,7 +10,7 @@ AGENTS.md
 :memory:.ses
 
 # 模型文件体积大，用 scripts/download_models.py 获取
-models/
+models
 
 # 测试音频由脚本生成或本地提供，不入库
 fixtures/*.aiff

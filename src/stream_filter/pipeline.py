@@ -164,6 +164,7 @@ class FilterPipeline:
         self.bus.publish(
             {
                 "type": "decision",
+                "session_id": self.session.session_id,
                 "seq": record.seq,
                 "text": text,
                 "label": decision.label,
@@ -207,8 +208,9 @@ class FilterPipeline:
             self.bus.publish(
                 {
                     "type": "summary",
-                    "summary": summary,
-                    "covered": [s.seq for s in segments],
+                    "session_id": self.session.session_id,
+                    "summary_id": uuid.uuid4().hex,
+                    **summary.event_fields(),
                     "stats": self.session.stats(),
                 }
             )
@@ -229,6 +231,7 @@ class FilterPipeline:
 
     def state(self) -> dict:
         return {
+            "session_id": self.session.session_id,
             "topics": self.tracker.topics,
             "current_topic": self.tracker.current,
             "strength": self.policy.strength,
@@ -236,6 +239,21 @@ class FilterPipeline:
             "stats": self.session.stats(),
             "summary_ready": self.summarizer is not None,
         }
+
+    def sources(self, session_id: str, seqs: list[int]) -> list[dict] | None:
+        if session_id != self.session.session_id:
+            return None
+        records = {record.seq: record for record in self.session.segments}
+        if any(seq not in records for seq in seqs):
+            return None
+        return [
+            {
+                "seq": records[seq].seq,
+                "text": records[seq].text,
+                "created_at": records[seq].created_at,
+            }
+            for seq in seqs
+        ]
 
     def add_topic(self, name: str, description: str) -> dict:
         self.tracker.add_topic(name, description)
