@@ -120,13 +120,32 @@
       $("reduction").textContent = "输入压缩 " + fmtPct(event.stats.char_reduction);
     }
     let html = "";
-    for (const block of event.summary.split(/(?=【)/)) {
-      const trimmed = block.trim();
-      if (!trimmed) continue;
-      if (trimmed.startsWith("【")) {
-        html += '<div class="section"><b>' + esc(trimmed) + "</b></div>";
-      } else {
-        html += '<div class="section">' + esc(trimmed) + "</div>";
+    if (Array.isArray(event.items)) {
+      html += '<div class="section"><b>【要点】</b></div>';
+      for (const item of event.items) {
+        html += '<div class="section">· ' + esc(item.content) +
+          ' <span class="dim">来源 ' + item.source_seqs.join(",") + "</span></div>";
+      }
+      html += '<div class="section"><b>【行动项】</b></div>';
+      if (!event.actions || !event.actions.length) {
+        html += '<div class="section dim">无</div>';
+      }
+      for (const action of event.actions || []) {
+        const owner = action.owner ? esc(action.owner) : "未说明";
+        const deadline = action.deadline ? esc(action.deadline) : "未说明";
+        html += '<div class="section">· ' + esc(action.content) +
+          '｜负责人 ' + owner + "｜期限 " + deadline +
+          ' <span class="dim">来源 ' + action.source_seqs.join(",") + "</span></div>';
+      }
+    } else {
+      for (const block of event.summary.split(/(?=【)/)) {
+        const trimmed = block.trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith("【")) {
+          html += '<div class="section"><b>' + esc(trimmed) + "</b></div>';
+        } else {
+          html += '<div class="section">' + esc(trimmed) + "</div>";
+        }
       }
     }
     summary.innerHTML = html || '<span class="dim">（空摘要）</span>';
