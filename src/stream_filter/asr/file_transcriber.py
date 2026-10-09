@@ -53,8 +53,7 @@ class FileTranscriber:
             sentences.append({"text": text, "start": start, "end": end, "complete": False})
         return sentences
 
-    async def chunks(self, path: str):
-        pending = None
+    def audio_chunks(self, path: str):
         with sf.SoundFile(path) as source:
             duration = len(source) / source.samplerate
             while source.tell() < len(source):
@@ -64,11 +63,22 @@ class FileTranscriber:
                 )
                 divisor = math.gcd(source.samplerate, 16000)
                 audio = resample_poly(audio, 16000 // divisor, source.samplerate // divisor)
-                job = asyncio.create_task(asyncio.to_thread(self.decode, audio))
-                try:
-                    segments = await asyncio.shield(job)
-                finally:
-                    await job
+                yield audio, offset, source.tell() / source.samplerate, duration
+
+    async def run_in_worker(self, operation, *args):
+        job = asyncio.create_task(asyncio.to_thread(operation, *args))
+        try:
+            return await asyncio.shield(job)
+        finally:
+            await job
+
+    async def chunks(self, path: str):
+        pending = None
+        audio_chunks = self.audio_chunks(path)
+        try:
+            while (chunk := await self.run_in_worker(next, audio_chunks, None)) is not None:
+                audio, offset, processed, duration = chunk
+                segments = await self.run_in_worker(self.decode, audio)
                 ready = []
                 for segment in segments:
                     segment["start"] += offset
@@ -84,7 +94,9 @@ class FileTranscriber:
                         ready.append(segment)
                     else:
                         pending = segment
-                if pending and (not segments or source.tell() == len(source)):
+                if pending and (not segments or processed == duration):
                     ready.append(pending)
                     pending = None
-                yield ready, 0, source.tell() / source.samplerate, duration
+                yield ready, 0, processed, duration
+        finally:
+            await self.run_in_worker(audio_chunks.close)

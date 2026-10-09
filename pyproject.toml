@@ -19,6 +19,7 @@ dependencies = [
     "soundfile>=0.12",
     "opencc>=1.4",
     "whisperlivekit>=0.2",
+    "more-itertools>=10",
     "huggingface_hub>=0.25",
     "qrcode>=8.0",
     "psutil>=6.0",
