@@ -1,6 +1,6 @@
 [project]
 name = "stream-filter"
-version = "0.1.0"
+version = "0.2.0"
 description = "流式视频实时语义过滤与学习辅助系统"
 requires-python = ">=3.11,<3.14"
 dependencies = [
