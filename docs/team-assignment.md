@@ -1,6 +1,6 @@
 # stream-filter 双人开发任务书
 
-更新日期：2026-10-08。开发依据：`development-plan.md`；现有接口：`api.md`。
+更新日期：2026-10-09。开发依据：`development-plan.md`；现有接口：`api.md`；当前责任与接口缺口：`team-interface-handoff.md`；实时工作区设计：`live-workspace-design.md`。
 
 ## 分工
 
@@ -9,7 +9,7 @@
 | A | macOS | T003 摘要来源、T005 收藏与历史、T010 账号、T006 macOS 捕获、T007 评测与 M5 材料、整体集成；后续 T012 Linux |
 | B | Windows | T011 Windows 系统声音捕获、T004 手机界面与 PWA、Windows 采集及手机实测 |
 
-A 从 T003 开始，再完成 T005、T010、T006；B 从 T011 开始，再完成 T004。
+A 当前完成实时工作区、macOS 持续监听服务接入、会话倾向与摘要适配，再继续历史与账号；B 从 T011 开始，再完成 T004。
 配对、二维码、事件续传和文件音频幅值修复已经完成，可复用。
 双方分别验收自己的模块，A 负责集成后的完整复测。
 
@@ -33,11 +33,11 @@ T005 在 T003 真实后端验收通过后领取（依赖其输出结构）；T00
 
 | 负责人 | 修改范围 |
 |---|---|
-| B | `asr/platform/windows.py`、`server/static/`、对应测试 |
-| A | `llm/`、`state/`、存储与账号模块、平台抽象、macOS/Linux 捕获、评测与材料 |
+| B | `asr/platform/windows.py`、`server/static/mobile/` 手机独立资源、对应测试 |
+| A | `llm/`、`state/`、存储与账号模块、平台抽象、macOS/Linux 捕获、桌面页面与公共样式、评测与材料 |
 | A 统一修改 | `pipeline.py`、`server/app.py`、`server/auth.py`、配置、依赖声明、`docs/api.md` |
 
-B 提供音频启动/停止、路由、依赖与配置的接入说明，A 修改共享文件。
+B 提供音频启动/停止、路由、依赖与配置的接入说明，A 修改共享文件。B 对公共页面、配对组件和公共样式的需求由 A 统一接入，双方不同时修改同一文件。
 
 ## T011：Windows 系统声音捕获
 
@@ -161,7 +161,7 @@ A 完成集成复测，通过后更新任务状态与交付记录。
 
 “你负责 T011 Windows WASAPI 系统声音捕获，以及 T004 手机界面与 PWA。
 先完成捕获，再完成手机界面。我负责 macOS 捕获、摘要、数据服务、账号和整体集成。
-你修改 asr/platform/windows.py、server/static/ 及对应测试；共享服务文件、配置和依赖
+你修改 asr/platform/windows.py、server/static/mobile/ 及对应测试；共享服务文件、公共页面与样式、配置和依赖
 由我统一修改，请提供接入说明。详细任务书见 docs/team-assignment.md，接口见 docs/api.md。
 使用统一代码基准与独立分支，交付代码、真实采集和手机测试记录、退出状态及未验证项。”
 
