@@ -75,10 +75,14 @@ class BufferManager:
                 out, self._pending = self._pending, ""
                 self._last_emitted = out
                 return [out]
-            # 残余太短且已静默很久，丢弃比留着干扰决策更干净
-            self._pending = ""
+            out, self._pending = self._pending, ""
+            return [out]
         return []
 
     @property
     def pending(self) -> str:
         return self._pending
+
+    def finish(self) -> list[str]:
+        text, self._pending = self._pending, ""
+        return [text] if text.strip() else []

@@ -25,6 +25,9 @@ CHAT_DESC = "与上述所有话题都无关的寒暄、玩笑、闲谈或跑题�
 ACTION_INSTRUCTIONS = (
     "这句话是否包含需要在会后执行的事项：任务分配、待办工作、明确的截止时间或负责人。"
 )
+LEARNING_ACTION_INSTRUCTIONS = (
+    "这段课堂发言是否要求学生完成作业、练习、默写、阅读、复习或其他学习任务？"
+)
 
 
 @dataclass
@@ -47,10 +50,13 @@ class CascadeRouter:
     三个问题统一提交给引擎，当前 ONNX 运行时逐题推理。低置信度时保守放行。
     """
 
-    def __init__(self, engine: LayaEngine, thresholds: dict):
+    def __init__(
+        self, engine: LayaEngine, thresholds: dict, action_instructions: str = ACTION_INSTRUCTIONS
+    ):
         self.engine = engine
         self.base = thresholds["base"]
         self.policy = thresholds["policy"]
+        self.action_instructions = action_instructions
 
     def build_questions(self, topics: dict[str, str]) -> dict[str, Question]:
         criteria = dict(topics)
@@ -71,7 +77,7 @@ class CascadeRouter:
             "action": Question(
                 name="action",
                 qtype="noul",
-                instructions=ACTION_INSTRUCTIONS,
+                instructions=self.action_instructions,
                 criteria=None,
             ),
         }
@@ -98,7 +104,10 @@ class CascadeRouter:
 
         if self.policy.get("low_confidence_pass", True):
             bar = self.policy.get("low_confidence_bar", 0.35)
-            weak = [o.name for o in (topic_o, density_o, action_o) if o.confidence < bar]
+            checked = (topic_o, action_o)
+            if action_prob < self.base["action"]["min_confidence"]:
+                checked = (*checked, density_o)
+            weak = [o.name for o in checked if o.confidence < bar]
             if weak:
                 reasons.append("低置信度保守放行（{} 置信度不足）".format("/".join(weak)))
                 return self._pack(

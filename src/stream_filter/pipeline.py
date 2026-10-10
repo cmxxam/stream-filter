@@ -3,7 +3,7 @@ import time
 import uuid
 from contextlib import suppress
 
-from stream_filter.decision.cascade_router import CascadeRouter
+from stream_filter.decision.cascade_router import ACTION_INSTRUCTIONS, CascadeRouter
 from stream_filter.decision.laya_engine import LayaEngine
 from stream_filter.filter.buffers import FastBuffer, KeptSegment, SlowBuffer
 from stream_filter.filter.threshold_policy import ThresholdPolicy
@@ -86,7 +86,9 @@ class FilterPipeline:
         thresholds = thresholds or load_thresholds()
         self.config = config
         self.engine = engine
-        self.router = CascadeRouter(engine, thresholds)
+        self.router = CascadeRouter(
+            engine, thresholds, config["session"].get("action_instructions", ACTION_INSTRUCTIONS)
+        )
         self.policy = ThresholdPolicy(thresholds)
         self.summarizer = summarizer
         self.segmenter = BufferManager(config["segmenter"])
@@ -100,7 +102,9 @@ class FilterPipeline:
         self._summarizing = False
         self._timer_task: asyncio.Task | None = None
         # 决策与 ASR 摄入解耦：推理耗时不阻塞转写流，避免长尾静默误触分片器超时
-        self._decision_queue: asyncio.Queue[str] = asyncio.Queue()
+        self._decision_queue: asyncio.Queue[tuple[str, list[int]]] = asyncio.Queue()
+        self._transcript: list[dict] = []
+        self._pending_source_ids: list[int] = []
         self._worker_task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -118,9 +122,9 @@ class FilterPipeline:
 
     async def _decision_worker(self) -> None:
         while True:
-            text = await self._decision_queue.get()
+            text, source_ids = await self._decision_queue.get()
             try:
-                await self._decide(text)
+                await self._decide(text, source_ids)
             finally:
                 self._decision_queue.task_done()
 
@@ -144,6 +148,15 @@ class FilterPipeline:
             with suppress(asyncio.CancelledError):
                 await joined
 
+    async def finish_input(self) -> None:
+        for text in self.segmenter.finish():
+            self._decision_queue.put_nowait((text, list(self._pending_source_ids)))
+        self._pending_source_ids.clear()
+        await self.drain()
+
+    def transcript(self) -> list[dict]:
+        return self._transcript
+
     async def push_asr_event(self, event) -> None:
         for task in (self._worker_task, self._timer_task):
             if task is not None and task.done():
@@ -152,31 +165,54 @@ class FilterPipeline:
         if event.kind == "partial":
             self.bus.publish({"type": "partial", "text": event.text})
             return
-        for text in self.segmenter.feed(event.text):
-            self._decision_queue.put_nowait(text)
+        source_id = len(self._transcript) + 1
+        raw = {
+            "type": "transcript",
+            "session_id": self.session.session_id,
+            "source_id": source_id,
+            "text": event.text,
+            "start": event.start,
+            "end": event.end,
+            "media_id": event.media_id,
+            "decisions": [],
+        }
+        self._transcript.append(raw)
+        self.bus.publish(raw)
+        if event.final_sentence:
+            self._decision_queue.put_nowait((event.text, [source_id]))
+        else:
+            self._pending_source_ids.append(source_id)
+            for text in self.segmenter.feed(event.text):
+                self._decision_queue.put_nowait((text, list(self._pending_source_ids)))
+            if not self.segmenter.pending:
+                self._pending_source_ids.clear()
 
-    async def _decide(self, text: str) -> None:
+    async def _decide(self, text: str, source_ids: list[int]) -> None:
         effective = self.policy.effective()
         decision = await asyncio.to_thread(self.router.decide, text, self.tracker.topics, effective)
         now = time.time()
         record = self.session.record(text, decision, now)
         switch = self.tracker.observe(decision.topic)
-        self.bus.publish(
-            {
-                "type": "decision",
-                "session_id": self.session.session_id,
-                "seq": record.seq,
-                "text": text,
-                "label": decision.label,
-                "topic": decision.topic,
-                "density": decision.density,
-                "action_item": decision.action_item,
-                "action_probability": decision.action_probability,
-                "reasons": decision.reasons,
-                "latency_ms": round(decision.latencies_ms, 1),
-                "details": decision.details,
-            }
-        )
+        event = {
+            "type": "decision",
+            "session_id": self.session.session_id,
+            "seq": record.seq,
+            "text": text,
+            "label": decision.label,
+            "topic": decision.topic,
+            "density": decision.density,
+            "action_item": decision.action_item,
+            "action_probability": decision.action_probability,
+            "reasons": decision.reasons,
+            "latency_ms": round(decision.latencies_ms, 1),
+            "details": decision.details,
+            "source_ids": source_ids,
+            "start": self._transcript[source_ids[0] - 1]["start"] if source_ids else None,
+            "end": self._transcript[source_ids[-1] - 1]["end"] if source_ids else None,
+        }
+        for source_id in source_ids:
+            self._transcript[source_id - 1]["decisions"].append(event)
+        self.bus.publish(event)
         if switch:
             self.bus.publish({"type": switch.pop("event"), **switch})
 
@@ -221,7 +257,9 @@ class FilterPipeline:
         while True:
             await asyncio.sleep(0.25)
             for text in self.segmenter.flush_expired():
-                self._decision_queue.put_nowait(text)
+                self._decision_queue.put_nowait((text, list(self._pending_source_ids)))
+            if not self.segmenter.pending:
+                self._pending_source_ids.clear()
             if self.slow.due():
                 await self._summarize()
 

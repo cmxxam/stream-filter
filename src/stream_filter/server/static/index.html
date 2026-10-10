@@ -3,38 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>stream-filter · 实时语义过滤</title>
+<title>声页 · 录音阅读</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="brand">stream-filter</div>
-    <div class="conn" id="conn">连接中…</div>
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 13v6m6-12v18m5-22v26m5-19v12m6-9v6"/></svg>声页<span>全文留存，逐句理解</span></div>
+    <div class="conn" id="conn" role="status">连接中…</div>
     <div class="spacer"></div>
-    <button id="btn-mic">开始麦克风</button>
-    <button id="btn-file">播放音频文件</button>
-    <input type="text" id="file-path" placeholder="音频路径，如 fixtures/meeting.aiff" size="34">
+    <button id="choose-audio" class="primary" hidden>导入录音</button>
+    <button id="stop-audio">停止处理</button>
+    <button id="export-notes">导出记录</button>
   </header>
+  <div class="recording-strip" aria-live="polite">
+    <div><span class="recording-icon">音频</span><strong id="audio-name">等待导入录音</strong><span id="audio-status">选择课堂或会议录音，开始转写与过滤</span></div>
+    <progress id="audio-progress" max="1" value="0" aria-label="已完成的音频处理进度"></progress>
+    <span id="audio-time">尚未开始</span>
+  </div>
+  <div class="playback-bar"><audio id="recording-player" controls preload="metadata" hidden></audio><span id="playback-status">直播跟随当前发言 · 录音可播放并定位原句</span></div>
+  <details class="audio-input" id="audio-input">
+    <summary>音频输入</summary>
+    <div class="input-controls">
+      <button id="btn-mic">开始麦克风</button>
+      <label for="file-path">音频文件路径</label>
+      <input type="text" id="file-path" placeholder="例如 fixtures/meeting.aiff">
+      <button id="btn-file">开始处理文件</button>
+    </div>
+  </details>
   <p id="stream-warning" role="status" hidden></p>
 
   <main>
     <section class="left">
       <div class="panel-head">
-        <h2>实时转写</h2>
+        <h1>全文阅读</h1>
+        <span class="document-count" id="document-count">等待原文</span>
         <span class="partial-hint" id="partial"></span>
       </div>
-      <div id="transcript" class="scroll"></div>
-      <div class="panel-head log-head">
-        <h2>决策日志</h2>
-        <label><input type="checkbox" id="show-filtered" checked> 显示被过滤句</label>
+      <div class="reading-controls">
+        <label><input type="checkbox" id="only-actions"> 只看行动项</label>
+        <label><input type="checkbox" id="show-filtered" checked> 显示被过滤内容</label>
+        <button id="follow-transcript" aria-pressed="false">暂停跟随</button>
+        <button id="return-latest" hidden>回到最新</button>
       </div>
-      <div id="decision-log" class="scroll small"></div>
+      <div class="transcript-body">
+        <p id="transcript-empty" role="status"></p>
+        <div id="transcript" class="scroll" aria-label="完整转写原文" tabindex="0"></div>
+      </div>
+      <p id="reading-notice" role="status"></p>
+      <div id="stats" class="stats" role="status"></div>
+      <details class="diagnostics">
+        <summary>查看处理依据</summary>
+        <div id="decision-log" class="scroll small"></div>
+      </details>
     </section>
 
     <section class="right">
-      <div class="card" id="pairing-panel" hidden>
-        <h2>手机副屏配对</h2>
+      <section class="sentence-inspector" aria-label="当前句子的 Laya 判断">
+        <div class="inspector-heading"><h2>逐句理解</h2><span id="sentence-position">等待发言</span></div>
+        <p class="inspector-caption">选择全文中的一句，查看它对应的信息</p>
+        <blockquote id="current-sentence">当前发言会在这里显示。</blockquote>
+        <div id="sentence-state" role="status">等待原文</div>
+        <dl class="sentence-facts">
+          <div><dt>所属话题</dt><dd id="sentence-topic">—</dd></div>
+          <div><dt>信息密度</dt><dd id="sentence-density">—</dd></div>
+          <div><dt>任务判断</dt><dd id="sentence-action">—</dd></div>
+        </dl>
+        <div class="density-track"><meter id="sentence-meter" min="0" max="10" value="0" aria-label="当前句子信息密度"></meter></div>
+        <p id="sentence-reason">Laya 的逐句结果会与原文关联显示。</p>
+        <button id="sentence-play" hidden>播放这一句</button><button id="sentence-live">跟随当前句</button>
+      </section>
+      <details class="card" id="pairing-panel" hidden>
+        <summary>连接手机副屏</summary>
         <form id="pairing-form">
           <label for="pairing-address">电脑的局域网地址</label>
           <input type="url" id="pairing-address" list="pairing-addresses" placeholder="http://192.168.1.20:8300" required>
@@ -45,13 +85,18 @@
         <a id="pairing-link" hidden referrerpolicy="no-referrer">打开配对链接</a>
         <p id="pairing-status" role="status">手机需要连接同一局域网。</p>
         <button id="pairing-revoke">撤销全部手机配对</button>
-      </div>
-      <div class="card">
-        <h2>结构化摘要</h2>
-        <div id="summary" class="scroll small summary"><span class="dim">等待足够内容后生成…</span></div>
-      </div>
-      <div class="card">
-        <h2>话题</h2>
+      </details>
+      <details class="card summary-card">
+        <summary>重点摘录与摘要</summary>
+        <p class="panel-description">全文始终保留；重点句另外汇集。</p>
+        <div class="reading-tabs"><button id="show-kept" aria-pressed="true">保留原文</button><button id="show-summary" aria-pressed="false">模型摘要</button></div>
+        <div id="kept" class="scroll"><p class="empty-copy">处理后，保留的原句会在这里汇集。导出的记录包含完整转写。</p></div>
+        <div id="summary" class="scroll summary" hidden><span class="dim">等待足够内容后生成…</span></div>
+      </details>
+      <details class="card topic-card">
+        <summary>阅读场景与话题</summary>
+        <label for="reading-profile">阅读场景</label>
+        <select id="reading-profile"><option value="learning">课堂学习</option><option value="meeting">会议讨论</option></select>
         <div id="current-topic" class="current-topic">—</div>
         <div id="topics" class="topics"></div>
         <form id="topic-form">
@@ -59,11 +104,7 @@
           <input type="text" id="topic-desc" placeholder="话题描述" size="16" required>
           <button type="submit">添加</button>
         </form>
-      </div>
-      <div class="card">
-        <h2>统计</h2>
-        <div id="stats" class="stats"></div>
-      </div>
+      </details>
     </section>
   </main>
 
@@ -76,6 +117,6 @@
     <span id="reduction" title="LLM 输入字符压缩比例">—</span>
   </footer>
 </div>
-<script src="/static/app.js"></script>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

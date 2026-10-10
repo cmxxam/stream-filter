@@ -10,6 +10,8 @@ class AsrEvent:
     text: str
     start: float | None = None
     end: float | None = None
+    final_sentence: bool = False
+    media_id: str | None = None
 
 
 class AsrSource(ABC):

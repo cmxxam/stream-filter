@@ -1,13 +1,56 @@
 // 主界面：SSE 消费决策/摘要/状态事件，麦克风走 WebSocket 推 PCM
+import { createSourceView } from "./summary-sources.js";
+import { createTranscriptView } from "./transcript-view.js";
+import { createFulltextView } from "./fulltext-view.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const transcript = $("transcript");
+  const transcriptView = createTranscriptView(transcript);
+  const fulltext = createFulltextView(transcript, transcriptView);
   const decisionLog = $("decision-log");
   const partial = $("partial");
   const summary = $("summary");
+  summary.addEventListener("source-locate", (event) => {
+    transcriptView.locate(event.detail.sessionId, event.detail.seq);
+  });
   const conn = $("conn");
-  const stats = { segments: 0, filtered: 0, high_value: 0, char_reduction: null };
   let currentTopic = "";
+  const kept = $("kept");
+  function audioStatus(text) { $("audio-status").textContent = text; }
+  function timeLabel(seconds) {
+    return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+  }
+  $("choose-audio").hidden = !window.webkit?.messageHandlers?.openAudio;
+  $("choose-audio").addEventListener("click", () => window.webkit.messageHandlers.openAudio.postMessage({}));
+  $("export-notes").addEventListener("click", () => {
+    if (window.webkit?.messageHandlers?.exportNotes) {
+      window.webkit.messageHandlers.exportNotes.postMessage({});
+    } else {
+      const link = document.createElement("a");
+      link.href = "/api/export";
+      link.download = "stream-filter.md";
+      link.click();
+    }
+  });
+  $("stop-audio").addEventListener("click", async () => {
+    audioStatus("正在停止，等待当前识别完成…");
+    const response = await fetch("/api/audio/stop", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    if (!response.ok) throw Error(await response.text());
+    audioStatus("已停止，可导入其他录音");
+  });
+  for (const name of ["kept", "summary"]) {
+    $("show-" + name).addEventListener("click", () => {
+      kept.hidden = name !== "kept";
+      summary.hidden = name !== "summary";
+      $("show-kept").setAttribute("aria-pressed", String(name === "kept"));
+      $("show-summary").setAttribute("aria-pressed", String(name === "summary"));
+    });
+  }
+  $("reading-profile").addEventListener("change", async (event) => {
+    const response = await fetch("/api/profile", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({profile: event.target.value})});
+    if (!response.ok) { audioStatus((await response.json()).detail); return; }
+    audioStatus("阅读场景已更新，随后处理的内容使用新话题");
+  });
 
   function fmtPct(x) { return Math.round(x * 100) + "%"; }
 
@@ -19,7 +62,10 @@
 
   // ---------- SSE ----------
   const source = new EventSource("/events");
-  source.onopen = () => { conn.textContent = "已连接"; conn.className = "conn ok"; };
+  source.onopen = () => {
+    conn.textContent = "已连接"; conn.className = "conn ok";
+    fulltext.restore();
+  };
   source.onerror = async () => {
     conn.textContent = "连接断开，重试中…";
     conn.className = "conn err";
@@ -40,25 +86,25 @@
         requirePairing();
         break;
       case "stream_gap":
-        transcript.replaceChildren();
+        fulltext.restore();
         decisionLog.replaceChildren();
+        kept.replaceChildren();
         partial.textContent = "";
         summary.textContent = "等待摘要更新…";
         $("latency").textContent = "— ms";
         $("reduction").textContent = "—";
-        stats.segments = 0;
-        stats.filtered = 0;
-        stats.high_value = 0;
-        stats.char_reduction = null;
         $("stream-warning").hidden = false;
         $("stream-warning").textContent =
-          "部分历史内容无法补回，已重新加载最近内容。请核对会议中的行动项。";
+          "正在从本机会话恢复完整原文，逐句判断可继续查看。";
+        break;
+      case "transcript":
+        partial.textContent = "";
+        fulltext.add(event);
         break;
       case "partial":
         partial.textContent = "… " + event.text;
         break;
       case "decision":
-        partial.textContent = "";
         onDecision(event);
         break;
       case "summary":
@@ -80,11 +126,39 @@
         break;
       case "file_done":
         conn.textContent = "文件转写完成";
+        audioStatus("处理完成，可以阅读或导出全部记录");
+        $("reading-profile").disabled = false;
+        break;
+      case "file_started":
+        fulltext.media(event.media_id);
+        $("audio-name").textContent = event.name;
+        $("audio-progress").removeAttribute("value");
+        $("audio-time").textContent = "正在识别";
+        $("reading-profile").disabled = true;
+        audioStatus("正在识别录音，首段内容处理后会出现");
+        break;
+      case "file_progress":
+        $("audio-progress").value = event.processed / event.duration;
+        $("audio-time").textContent = timeLabel(event.processed) + " / " + timeLabel(event.duration);
+        audioStatus("已处理 " + event.stats.segments + " 个片段，过滤 " + event.stats.filtered + " 个");
+        break;
+      case "audio_stopped":
+        conn.textContent = "音频转写已停止";
+        $("reading-profile").disabled = false;
+        audioStatus("已停止，已识别内容可以导出");
+        break;
+      case "audio_error":
+        conn.textContent = "音频处理失败：" + event.error;
+        conn.className = "conn err";
+        $("reading-profile").disabled = false;
+        audioStatus("处理失败：" + event.error);
         break;
     }
   }
 
   function onDecision(event) {
+    if (!fulltext.update(event)) return;
+    if (!event.source_ids?.length) {
     const line = document.createElement("div");
     line.className = "line " + event.label;
     const meta = '<span class="meta">#' + event.seq + " " + esc(event.topic) + " " +
@@ -94,9 +168,20 @@
     if (event.label === "filtered") extra += '<span class="reason">' + esc(event.reasons[0] || "") + "</span>";
     line.innerHTML = meta + esc(event.text) + extra;
     transcript.appendChild(line);
-    while (transcript.children.length > 300) transcript.removeChild(transcript.firstChild);
-    if (event.label === "filtered" && !$("show-filtered").checked) line.style.display = "none";
-    line.scrollIntoView({ block: "end" });
+    transcriptView.added(line, event);
+    }
+    if (event.label !== "filtered") {
+      if (kept.querySelector(".empty-copy")) kept.replaceChildren();
+      const entry = document.createElement("article");
+      entry.className = "kept-entry";
+      const label = document.createElement("button");
+      label.textContent = "原句 " + event.seq;
+      label.addEventListener("click", () => transcriptView.locate(event.session_id, event.seq));
+      const text = document.createElement("p");
+      text.textContent = event.text;
+      entry.append(label, text);
+      kept.appendChild(entry);
+    }
 
     const row = document.createElement("div");
     row.className = "row";
@@ -109,43 +194,55 @@
     while (decisionLog.children.length > 120) decisionLog.removeChild(decisionLog.lastChild);
 
     $("latency").textContent = event.latency_ms.toFixed(0) + " ms";
-    stats.segments++;
-    if (event.label === "filtered") stats.filtered++;
-    if (event.label === "high_value") stats.high_value++;
   }
 
   function onSummary(event) {
     if (event.stats) {
-      stats.char_reduction = event.stats.char_reduction;
       $("reduction").textContent = "输入压缩 " + fmtPct(event.stats.char_reduction);
     }
-    let html = "";
     if (Array.isArray(event.items)) {
-      html += '<div class="section"><b>【要点】</b></div>';
-      for (const item of event.items) {
-        html += '<div class="section">· ' + esc(item.content) +
-          ' <span class="dim">来源 ' + item.source_seqs.join(",") + "</span></div>";
+      summary.replaceChildren();
+      function heading(text) {
+        const title = document.createElement("div");
+        title.className = "section";
+        const label = document.createElement("b");
+        label.textContent = text;
+        title.appendChild(label);
+        summary.appendChild(title);
       }
-      html += '<div class="section"><b>【行动项】</b></div>';
+      function entry(text, seqs) {
+        const row = document.createElement("div");
+        row.className = "section";
+        row.textContent = "· " + text;
+        row.appendChild(createSourceView(event.session_id, seqs));
+        summary.appendChild(row);
+      }
+      heading("【要点】");
+      for (const item of event.items) {
+        entry(item.content, item.source_seqs);
+      }
+      heading("【行动项】");
       if (!event.actions || !event.actions.length) {
-        html += '<div class="section dim">无</div>';
+        const empty = document.createElement("div");
+        empty.className = "section dim";
+        empty.textContent = "无";
+        summary.appendChild(empty);
       }
       for (const action of event.actions || []) {
-        const owner = action.owner ? esc(action.owner) : "未说明";
-        const deadline = action.deadline ? esc(action.deadline) : "未说明";
-        html += '<div class="section">· ' + esc(action.content) +
-          '｜负责人 ' + owner + "｜期限 " + deadline +
-          ' <span class="dim">来源 ' + action.source_seqs.join(",") + "</span></div>';
+        const owner = action.owner || "未说明";
+        const deadline = action.deadline || "未说明";
+        entry(action.content + "｜负责人 " + owner + "｜期限 " + deadline, action.source_seqs);
       }
-    } else {
-      for (const block of event.summary.split(/(?=【)/)) {
-        const trimmed = block.trim();
-        if (!trimmed) continue;
-        if (trimmed.startsWith("【")) {
-          html += '<div class="section"><b>' + esc(trimmed) + "</b></div>';
-        } else {
-          html += '<div class="section">' + esc(trimmed) + "</div>";
-        }
+      return;
+    }
+    let html = "";
+    for (const block of event.summary.split(/(?=【)/)) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith("【")) {
+        html += '<div class="section"><b>' + esc(trimmed) + "</b></div>";
+      } else {
+        html += '<div class="section">' + esc(trimmed) + "</div>";
       }
     }
     summary.innerHTML = html || '<span class="dim">（空摘要）</span>';
@@ -178,6 +275,7 @@
 
   fetch("/api/pairing/status").then((r) => r.json()).then(async (state) => {
     $("pairing-panel").hidden = !state.local;
+    $("audio-input").hidden = !state.local;
     $("btn-file").hidden = !state.local;
     $("file-path").hidden = !state.local;
     $("btn-mic").hidden = !state.local;
@@ -208,8 +306,9 @@
     renderTopics();
     $("strength").value = state.strength;
     $("strength-value").textContent = state.strength;
+    $("reading-profile").value = Object.hasOwn(state.topics, "课程内容") ? "learning" : "meeting";
     if (!state.summary_ready) {
-      summary.innerHTML = '<span class="error">摘要层未配置（缺少 API 凭据或未启用 Ollama），主链路不受影响</span>';
+      summary.textContent = "摘要未启用。可以在应用启动设置中选择摘要服务。";
     }
   });
 
@@ -275,12 +374,6 @@
     });
   });
 
-  $("show-filtered").addEventListener("change", (e) => {
-    for (const line of transcript.querySelectorAll(".line.filtered")) {
-      line.style.display = e.target.checked ? "" : "none";
-    }
-  });
-
   $("btn-file").addEventListener("click", () => {
     const path = $("file-path").value.trim();
     if (!path) { conn.textContent = "请先填写音频路径"; return; }
@@ -288,9 +381,9 @@
     fetch("/api/file", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, realtime: true }),
-    }).then((r) => r.json()).then((resp) => {
-      if (resp.error) conn.textContent = resp.error;
+      body: JSON.stringify({ path, realtime: false }),
+    }).then(async (response) => {
+      if (!response.ok) audioStatus((await response.json()).detail);
     });
   });
 
