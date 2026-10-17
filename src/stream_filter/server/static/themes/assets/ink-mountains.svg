@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 600" width="1600" height="600" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="hn-t hn-d">
+<title id="hn-t">寒山远岫</title>
+<desc id="hn-d">淡墨写就的寒山远岫：三重远山没入雾中，近岸枯草，一叶孤舟，数点寒鸦，崖头水阁，右下朱砂小印。</desc>
+<defs>
+<linearGradient id="hn-g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bec2b6"/><stop offset=".5" stop-color="#b5b9ad" stop-opacity=".6"/><stop offset="1" stop-color="#a9aea1" stop-opacity="0"/></linearGradient>
+<linearGradient id="hn-g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9aea2"/><stop offset=".55" stop-color="#9ea394" stop-opacity=".62"/><stop offset="1" stop-color="#929786" stop-opacity="0"/></linearGradient>
+<linearGradient id="hn-g3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#969c8d"/><stop offset=".5" stop-color="#8b9182" stop-opacity=".8"/><stop offset="1" stop-color="#7e8475" stop-opacity=".12"/></linearGradient>
+<linearGradient id="hn-g4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8d9383"/><stop offset=".46" stop-color="#828977" stop-opacity=".86"/><stop offset="1" stop-color="#757c6b" stop-opacity=".2"/></linearGradient>
+<linearGradient id="hn-fog" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f2e7" stop-opacity="0"/><stop offset=".4" stop-color="#f7f2e7" stop-opacity=".8"/><stop offset=".7" stop-color="#f7f2e7" stop-opacity=".48"/><stop offset="1" stop-color="#f7f2e7" stop-opacity="0"/></linearGradient>
+<linearGradient id="hn-fall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf8f0" stop-opacity="0"/><stop offset=".16" stop-color="#fbf8f0" stop-opacity=".7"/><stop offset="1" stop-color="#fbf8f0" stop-opacity="0"/></linearGradient>
+<filter id="hn-fFar" x="-14%" y="-45%" width="128%" height="190%" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.006 0.014" numOctaves="4" seed="17" result="warp"/>
+<feDisplacementMap in="SourceGraphic" in2="warp" scale="34" xChannelSelector="R" yChannelSelector="G" result="shape"/>
+<feGaussianBlur in="shape" stdDeviation="3.4" result="soft"/>
+<feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" seed="5" result="grain"/>
+<feColorMatrix in="grain" type="matrix" values="0 0 0 0 0.2 0 0 0 0 0.21 0 0 0 0 0.19 0 0 0 0.42 0" result="gi"/>
+<feComposite in="gi" in2="shape" operator="in" result="gc"/>
+<feBlend in="soft" in2="gc" mode="multiply"/>
+</filter>
+<filter id="hn-fMid" x="-12%" y="-40%" width="124%" height="180%" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.009 0.018" numOctaves="4" seed="23" result="warp"/>
+<feDisplacementMap in="SourceGraphic" in2="warp" scale="22" xChannelSelector="R" yChannelSelector="G" result="shape"/>
+<feGaussianBlur in="shape" stdDeviation="1.9" result="soft"/>
+<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="4" seed="8" result="grain"/>
+<feColorMatrix in="grain" type="matrix" values="0 0 0 0 0.16 0 0 0 0 0.17 0 0 0 0 0.15 0 0 0 0.5 0" result="gi"/>
+<feComposite in="gi" in2="shape" operator="in" result="gc"/>
+<feBlend in="soft" in2="gc" mode="multiply"/>
+</filter>
+<filter id="hn-fNear" x="-10%" y="-40%" width="120%" height="180%" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.013 0.026" numOctaves="4" seed="31" result="warp"/>
+<feDisplacementMap in="SourceGraphic" in2="warp" scale="13" xChannelSelector="R" yChannelSelector="G" result="shape"/>
+<feGaussianBlur in="shape" stdDeviation="0.9" result="soft"/>
+<feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="4" seed="2" result="grain"/>
+<feColorMatrix in="grain" type="matrix" values="0 0 0 0 0.1 0 0 0 0 0.11 0 0 0 0 0.09 0 0 0 0.6 0" result="gi"/>
+<feComposite in="gi" in2="shape" operator="in" result="gc"/>
+<feBlend in="soft" in2="gc" mode="multiply"/>
+</filter>
+</defs>
+<g filter="url(#hn-fFar)" opacity="0.62">
+<path fill="url(#hn-g1)" d="M-40 250 C 70 216 128 196 210 196 C 300 196 344 238 430 244 C 520 250 566 208 656 202 C 752 196 800 236 896 242 C 990 248 1042 210 1136 206 C 1236 202 1290 238 1382 240 C 1474 242 1540 214 1640 218 L 1640 620 L -40 620 Z"/>
+</g>
+<g filter="url(#hn-fMid)" opacity="0.7">
+<path fill="url(#hn-g2)" d="M-40 336 C 78 300 156 284 268 292 C 384 300 442 340 556 342 C 676 344 738 296 856 296 C 976 296 1036 340 1156 340 C 1276 340 1344 300 1458 302 C 1544 304 1600 322 1640 320 L 1640 620 L -40 620 Z"/>
+</g>
+<g>
+<path filter="url(#hn-fMid)" opacity="0.82" fill="url(#hn-g3)" d="M-40 414 C 66 384 150 366 258 374 C 372 382 430 416 540 420 C 646 424 706 388 812 388 C 918 388 980 418 1086 416 C 1190 414 1258 380 1368 378 C 1478 376 1560 396 1640 392 L 1640 620 L -40 620 Z"/>
+<path d="M-40 414 C 66 384 150 366 258 374 C 372 382 430 416 540 420 C 646 424 706 388 812 388 C 918 388 980 418 1086 416 C 1190 414 1258 380 1368 378 C 1478 376 1560 396 1640 392" fill="none" stroke="#767c6f" stroke-width="1.5" stroke-opacity="0.42" stroke-linecap="round"/>
+</g>
+<g opacity="0.45">
+<path d="M1046 336 C 1042 360 1050 382 1044 404" stroke="url(#hn-fall)" stroke-width="6" fill="none" stroke-linecap="round"/>
+<path d="M1056 342 C 1052 366 1060 386 1054 406" stroke="url(#hn-fall)" stroke-width="3" fill="none" stroke-linecap="round"/>
+<path d="M1036 408 q 10 6 20 0" stroke="#f8f4ec" stroke-width="1.4" fill="none" stroke-opacity="0.7"/>
+</g>
+<rect x="-20" y="300" width="1640" height="230" fill="url(#hn-fog)" opacity="0.6"/>
+<g filter="url(#hn-fNear)" opacity="0.92">
+<path fill="url(#hn-g4)" d="M-40 606 C 40 570 130 528 236 506 C 330 486 412 476 486 482 C 556 488 606 514 640 552 C 662 578 674 596 682 620 L -40 620 Z"/>
+<path fill="url(#hn-g4)" d="M1640 424 C 1554 418 1476 426 1396 438 C 1308 452 1220 468 1148 486 C 1074 506 1010 532 966 566 C 936 590 920 606 910 620 L 1640 620 Z"/>
+</g>
+<path d="M-40 606 C 40 570 130 528 236 506 C 330 486 412 476 486 482 C 556 488 606 514 640 552 C 662 578 674 596 682 620" fill="none" stroke="#6f7568" stroke-width="1.6" stroke-opacity="0.45" stroke-linecap="round"/>
+<path d="M1640 424 C 1554 418 1476 426 1396 438 C 1308 452 1220 468 1148 486 C 1074 506 1010 532 966 566 C 936 590 920 606 910 620" fill="none" stroke="#6f7568" stroke-width="1.6" stroke-opacity="0.45" stroke-linecap="round"/>
+<g stroke="#6b7164" stroke-width="1.1" stroke-linecap="round" fill="none" stroke-opacity="0.38">
+<path d="M116 562 L113 540"/><path d="M122 560 L125 542"/><path d="M158 548 L154 528"/><path d="M164 546 L168 530"/>
+<path d="M204 532 L200 512"/><path d="M212 530 L215 514"/><path d="M250 520 L246 502"/><path d="M258 518 L262 504"/>
+<path d="M300 508 L297 490"/><path d="M308 506 L312 492"/><path d="M348 498 L345 482"/><path d="M356 496 L360 484"/>
+<path d="M396 490 L394 476"/><path d="M404 489 L408 478"/><path d="M446 486 L444 472"/><path d="M454 485 L458 475"/>
+<path d="M496 488 L495 474"/><path d="M504 489 L507 478"/><path d="M544 496 L542 484"/><path d="M552 498 L556 488"/>
+<path d="M588 508 L587 496"/><path d="M596 512 L600 502"/>
+<path d="M1596 442 L1592 424"/><path d="M1604 441 L1608 426"/><path d="M1550 446 L1547 428"/><path d="M1558 445 L1561 430"/>
+<path d="M1496 454 L1493 438"/><path d="M1504 453 L1508 440"/><path d="M1442 464 L1439 448"/><path d="M1450 463 L1454 450"/>
+<path d="M1390 476 L1387 460"/><path d="M1398 475 L1402 462"/><path d="M1338 490 L1335 474"/><path d="M1346 489 L1350 476"/>
+<path d="M1290 502 L1288 488"/><path d="M1298 502 L1301 490"/><path d="M1246 516 L1244 502"/><path d="M1254 517 L1257 506"/>
+<path d="M1206 532 L1204 518"/><path d="M1214 534 L1217 522"/><path d="M1170 550 L1168 538"/><path d="M1178 552 L1181 540"/>
+</g>
+<g stroke="#5f6559" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.6">
+<path d="M1188 492 Q 1222 466 1256 492" stroke-width="1.7"/>
+<path d="M1178 494 H 1266" stroke-width="1.2"/>
+<path d="M1196 494 V 512" stroke-width="1.1"/><path d="M1210 494 V 512" stroke-width="1.1"/>
+<path d="M1244 494 V 512" stroke-width="1.1"/><path d="M1258 494 V 512" stroke-width="1.1"/>
+<path d="M1186 504 H 1264" stroke-width="0.9"/>
+<path d="M1186 512 H 1264" stroke-width="1.2"/>
+</g>
+<g fill="none" stroke="#7f8477" stroke-width="1.1" stroke-linecap="round" stroke-opacity="0.32">
+<path d="M596 566 q 12 -5 24 0 t 24 0"/><path d="M620 582 q 12 -5 24 0 t 24 0"/>
+<path d="M864 574 q 12 -5 24 0 t 24 0"/><path d="M902 592 q 12 -5 24 0 t 24 0"/>
+<path d="M700 596 q 12 -5 24 0 t 24 0"/><path d="M556 594 q 10 -4 20 0 t 20 0"/>
+<path d="M836 604 q 10 -4 20 0 t 20 0"/>
+</g>
+<path d="M660 566 q 80 8 148 -2" stroke="#7d8276" stroke-width="1.2" fill="none" stroke-opacity="0.24"/>
+<g fill="none" stroke="#3d4239" stroke-linecap="round">
+<path d="M648 546 C 690 560 774 560 816 544" stroke-width="2" stroke-opacity="0.72"/>
+<path d="M654 548 C 692 558 770 558 812 546" stroke-width="0.8" stroke-opacity="0.3"/>
+</g>
+<g fill="#3d4239" fill-opacity="0.82">
+<circle cx="744" cy="522" r="4.4"/>
+<path d="M744 528 L 742 545 L 747 545 Z"/>
+</g>
+<path d="M738 528 L 806 486" stroke="#4a4f45" stroke-width="1.7" stroke-linecap="round" stroke-opacity="0.78"/>
+<g fill="none" stroke="#5a5f55" stroke-width="1.3" stroke-linecap="round" stroke-opacity="0.6">
+<path d="M1078 128 q 10 -9 20 0"/><path d="M1108 142 q 9 -8 18 0"/>
+<path d="M1148 112 q 10 -9 20 0"/><path d="M1188 138 q 9 -8 18 0"/>
+</g>
+<g transform="translate(1488 524)" opacity="0.78">
+<rect x="0" y="0" width="30" height="30" rx="2" fill="#9e3a2b" fill-opacity="0.12"/>
+<rect x="1.2" y="1.2" width="27.6" height="27.6" rx="1.5" fill="none" stroke="#9e3a2b" stroke-width="1.5"/>
+<text x="15" y="21.5" text-anchor="middle" font-size="15" font-family="'Kaiti SC','STKaiti',serif" fill="#9e3a2b">寒</text>
+</g>
+</svg>

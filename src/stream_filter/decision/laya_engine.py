@@ -25,6 +25,7 @@ class LayaEngine:
             max_len=d.get("max_len"),
             head_max_len=d.get("head_max_len"),
             batch_size=d.get("batch_size", 8),
+            intra_op_num_threads=d.get("intra_op_num_threads", 4),
         )
         return cls(session)
 
@@ -51,4 +52,6 @@ class LayaEngine:
                 raw_confidence=answer["confidence"],
                 options=answer.get("options", []),
             )
-        return DecisionResult(outcomes=outcomes, latency_ms=raw["latency_ms"])
+        return DecisionResult(
+            outcomes=outcomes, latency_ms=raw["latency_ms"], prompt_usage=raw["prompt_usage"]
+        )

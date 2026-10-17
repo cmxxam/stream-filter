@@ -1,0 +1,23 @@
+// 强教学模式步骤数据：selector 指向页面真实元素，placement 为文案卡首选方位
+export const STEPS = [
+  {selector: "#audio-source", title: "选择你正在听的声音", placement: "bottom",
+   body: "打开视频、直播或会议软件，刷新列表后选择对应程序；自己讲话请选择麦克风。只监听所选来源。"},
+  {selector: "#meeting-guidance", title: "告诉声页本次在讲什么", placement: "bottom",
+   body: "展开会议引导，填写主题与术语。录制中也能修改并立即应用，当前录音持续保存。"},
+  {selector: "#response-preset", title: "选择响应节奏", placement: "bottom",
+   body: "快速跟随使用较短语段；完整语境保留较长发言。可以自填最长语段等待，模型执行时间会另外显示。"},
+  {selector: "#recording-topic", title: "确认保存位置", placement: "top",
+   body: "选择主题或使用者文件夹，填写会议名称。暂停与继续会合并到同一会议中。"},
+  {selector: "#start-listening", title: "开始实时录制", placement: "bottom",
+   body: "点击开始后接收所选来源。原始录音和口播稿持续保留；本教程不会代替你开始录制或发送内容。"},
+  {selector: "#transcript", title: "阅读全文，随时纠正", placement: "right",
+   body: "点击原句查看理解；双击文字即可编辑。暂停跟随只停止页面滚动，不会暂停声音记录。"},
+  {selector: "#sentence-correction", title: "查看当前句的依据", placement: "left",
+   body: "核心内容、相关性、待办和存疑状态在这里显示。修改后保存，后续分析使用修订内容，原稿仍然保留。"},
+  {selector: "#live-outline", title: "跟随整场内容结构", placement: "top",
+   body: "实时页面下方按话题形成连续结构，点击节点回到原句。结束后的整场复核图也在这里显示。"},
+  {selector: "#compact-window", title: "开会时切换小窗", placement: "bottom",
+   body: "小窗显示当前句、语义判断、前后文和整场结构。可以置顶、拖动和缩放；展开后继续编辑。"},
+  {selector: "#stop-listening", title: "结束并确认保存", placement: "bottom",
+   body: "结束后显示保存进度。会议文件夹统一管理原稿、人工校订、逐句理解、录音、总结和结构图。"},
+];

@@ -1,6 +1,65 @@
 # 接口协议
 
-更新日期：2026-10-09。以下新增全文与媒体接口以桌面源码 `0fe1bf1` 为依据；文档同步不代表双方已完成联调。桌面启动入口仅监听 `127.0.0.1` 动态端口；下述固定端口用于通用服务，手机不能直接访问当前桌面包的环回监听。
+原文版本检查、译文、人工总结和结构图编辑的字段、冲突及导出规则见[内容编辑接口](content-editing-api.md)。
+
+## 实时响应与服务选择
+
+`GET /api/audio/response-policy`读取实际响应参数。`POST`接收`{"preset":"balanced","max_wait_s":12,"rolling_summary_s":120}`。preset为fast/balanced/careful/custom；custom要求max_wait_s为2至45秒。rolling_summary_s为0或30至600秒，省略时默认120。返回包含max_wait_s、minimum_s、preview_s、preview_interval_s、review_wait_s和rolling_summary_s。录制或分析仍在进行时拒绝切换，非法参数返回422。语段等待不包括模型和网络执行耗时。
+
+`GET /api/online-services`返回所选识别、分类、地区、工作空间、模型、服务地址和超时，以及configured中的三个布尔值。任何读取响应均不返回密钥。
+
+`POST /api/online-services`接受下列字段；未知字段返回422。录音、文件处理、分类或复识别仍在执行时返回409。选择本地方式无需密钥；选择在线方式缺少对应独立凭据时返回422。设置保存后下一次录制使用。
+
+| 字段 | 类型与取值 |
+|---|---|
+| asr_provider | local / fun-asr / groq / hybrid，默认local；hybrid保留本地主识别 |
+| asr_hybrid_provider | fun-asr / groq，默认fun-asr，仅在识别hybrid模式生效 |
+| asr_hybrid_mode | verify / share，默认verify；抽样修订或逐句对照 |
+| decision_provider | laya / hybrid，默认laya；jev兼容已存配置 |
+| fun_asr_model | 1至80个英文字母、数字、点、下划线或短横线；默认fun-asr-realtime |
+| fun_asr_base_url | 最多300字符；空值按地区与工作空间生成；远程必须wss，回环允许ws，禁止凭据、查询或片段 |
+| region | cn-beijing / ap-southeast-1 |
+| workspace_id | 最多80字符，百炼工作空间编号 |
+| fun_asr_key / groq_key / jev_key | 各自最多256字符，空字符串保留现有值 |
+| groq_model | 最多80字符，官方默认whisper-large-v3-turbo |
+| groq_base_url | 最多300字符，空值使用Groq官方；远程地址须HTTPS，不接受地址内凭据、查询或片段 |
+| jev_model | jev-latest / jev-1.13.0 / jev-1.14.0，仅兼容已有配置 |
+| timeout_s | 5至120秒 |
+| jev_timeout_s | 1至60秒 |
+
+`POST /api/online-services/test`接收`{"provider":"fun-asr"}`，provider也可为groq或jev。Fun-ASR检查WebSocket认证连接，Groq检查配置服务的模型入口，Jev发送独立连接检查文本；检查不发送会议内容，不代表实际声音或中文分类验收。Jev检查可能计费。请求失败返回502，不自动更换服务。
+
+混合识别默认关闭。选择asr_provider=hybrid后，每十句及含数字的确认句发送对应音频（可通过asr_hybrid配置抽样规则）；verify模式分歧走原句修订，share模式发送每个确认句并仅记录对照。人工revised优先，原始text保留。系统采集与浏览器PCM输入使用相同复核链路。
+
+事件asr_hybrid_compare包含session_id、source_id、mode、engine、local_text、cloud_text、agree、billed_seconds、latency_ms；保存于recognition.asr_verify。live_audio新增verify_stats（checked/agree/corrected/errors）、verify_billed_seconds及verify_error。复核费用与主识别billed_seconds分开；Fun-ASR计费取服务端usage，Groq时长按发送音频计算。复核失败显示错误，保留本地结果，不自动重试。
+
+分类hybrid先运行Laya，低置信或超过laya_timeout_ms的choice/score题目交给配置的API重判，默认DeepSeek。任务仅读取当前句，课堂noul保持本地。details.engine_notes记录rescued、rescuer_model、laya_latency_ms、rescuer_latency_ms、total_ms及rescuer_error/rescuer_skipped。缺少凭据仍可本地运行；成功兜底的decision.latency_ms包含两段耗时。
+
+GET /api/themes返回[{id,name,description}]，资源位于static/themes/及assets/。GET /api/models条目增加role（engine/auxiliary）与recommended，installed单独表示安装状态。GET /api/device-profile返回platform、machine、chip、memory_gb和recommendations；GET /api/data-roots返回实际meetings、recordings、models、subtitles目录。
+
+## 过程小结
+
+过程小结按确认音频位置达到周期边界后生成，同一识别批次共享时间范围的原句完整纳入；不使用句数或墙钟暂停时间触发。在线方式读取本窗口全部原稿与必要前文，并结合原稿核查生成草稿；未启用在线总结时保存本地原文摘录。结束时处理尾段。每场会议的rolling-summaries.json保存结构、引用、状态与版本，rolling-summaries.md提供可阅读记录；summary.md单独保存整场总结。
+
+| 方法与路径 | 请求 | 返回 |
+|---|---|---|
+| GET /api/rolling-summaries | 无 | meeting_id、state、covered_s、confirmed_s、next_s、entries |
+| POST /api/meetings/{id}/rolling-summaries/retry | {password:string} | 更新后的会议详情，含rolling_summaries；处理剩余完整窗口，已结束会议补齐尾段 |
+| PUT /api/meetings/{id}/rolling-summaries/{entry_id} | {text:string,expected_revision:int,password:string} | 已保存的小结，revision递增，manual=true |
+
+小结包含id、state（processing/complete/error/stale）、start_s、end_s、boundary_s、source_ids、context_sources、revision及sections。在线结果附checks、model和audit；local_excerpt明确表示本地摘录。失败不推进成功覆盖，原稿与失败状态保持。引用原句或前文修订后仅相关小结显示stale。人工编辑保存manual_text及旧版本，自动生成不能覆盖。锁定会议需要密码；版本冲突返回409。生成中重复重试返回409。
+
+事件`rolling_summary_progress`包含meeting_id、state、covered_s、next_s及可用时的confirmed_s；`meeting_rolling_summary`包含id（会议编号）与entry（保存后的小结）。会议详情和Markdown导出包含累计小结。
+
+实时原稿修订与`POST /api/context/reanalyze`保存或接受请求后立即返回`queued`和`reanalyzed:0`；分类结果通过后续decision事件发布。场景或实际前文版本变化时重新取得有效依据，过期在线复核不能覆盖修订后的判断。
+
+## 已确认术语
+
+`PUT /api/meetings/{meeting_id}/terms`接收`{"password":"","terms":[{"original":"原稿错词","canonical":"正确写法","reason":"确认依据","evidence_url":null,"source_ids":[1,2]}]}`。original/canonical长度2–100，reason长度1–800，source_ids非空；evidence_url选填HTTP或HTTPS链接。仅对本会议对应未删除ASR原句生效。没有对应原文、同一错词存在冲突名称或有循环替换时返回409并保持原文件；非法字段返回422；锁定会议必须提供密码。实时进行中的会议使用逐句校对，此接口返回409。
+
+成功返回`{"terms":[...]}`，确认注释保存于`transcript.json`各原句annotations，status为confirmed，含canonical、reason、evidence_url、confirmed_at。GET会议详情新增confirmed_terms及原句term_reading；text保持原始ASR，人工revised优先。确认会使总结、结构图过期；后续生成各批和整场整理共用该词表，结构图新增confirmed_terms及evidence.reading，evidence.quote为原始ASR。原句版本比较包含注释，生成期间修改会拒绝保存过时结果。旧识别快照写入仍保留已确认注释。
+
+实时修订、场景版本、规则管理及耗时字段见[实时修订接口](实时修订接口.md)。桌面启动入口仅监听 `127.0.0.1` 动态端口；下述固定端口用于通用服务，手机不能直接访问当前桌面包的环回监听。
 
 服务默认监听 `0.0.0.0:8300`，电脑打开 `http://127.0.0.1:8300`。对接方有两条消费通道（内容一致，按需选用）
 与一条音频上行通道。
@@ -9,7 +68,7 @@
 
 本机环回连接可管理服务；局域网设备必须先配对。启动入口关闭代理请求头信任，
 身份根据实际连接地址判断。未配对设备访问业务接口返回 401，访问首页转到 `/pair`。
-配对管理、文件读取和接口文档仅允许本机访问，远程设备返回 403。
+邀请生成/撤销、录音路径导入和接口文档仅允许本机访问，远程设备返回403；已配对设备可读取已登记媒体与全文。
 主机名必须在允许列表内，Origin 必须与当前服务地址一致；写入接口要求 JSON。
 
 | 方法与路径 | 请求体 | 返回与权限 |
@@ -67,7 +126,7 @@ WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15
     "probabilities": {
       "topic": {"技术方案": 0.03, "项目进度": 0.94, "其他闲聊": 0.01},
       "density": [0.01, 0.01, 0.02, 0.04, 0.08, 0.12, 0.18, 0.22, 0.19, 0.09, 0.03],
-      "action": {"false": 0.29, "true": 0.71}
+      "action": {"A: 明确分配需要执行的工作、交付事项、负责人或完成期限": 0.71, "B: 仅陈述事实、解释知识、确认理解或交流，没有要求执行具体事项": 0.29}
     },
     "confidence": {"topic": 0.94, "density": 0.22, "action": 0.71},
     "chat_prob": 0.01
@@ -76,7 +135,9 @@ WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15
 ```
 
 `label` 取值：`high_value` / `normal` / `filtered`。`density` 的概率数组与
-0-10 量表下标对应。
+0-10 量表下标对应。本地课堂任务使用 `noul`，`action_probability` 读取 true 选项概率；会议任务及Jev使用明确选项的 `choice`，读取任务选项概率。默认确认门槛为0.65，接近门槛的结果标记待复核；概率尚需领域校准。
+
+`details.decision_policy` 为 `scene_constraints_v3`，`scene_input` 保存当前句与必要指代背景。Laya的任务判断独立读取 `task_input.body`，避免前文任务被算入当前句；相关性与价值判断保留前文。Jev一次请求共享当前句及前文，`task_input` 与其实际请求保持相同。`applied_rules` 保存本轮用户规则，`review_required` 表示判断需要复核。话题判断读取当前句、候选话题标准、会议目标及相关性规则；仅选择“课堂学习”没有说明具体关注范围时，不据此过滤为跑题。低密度不能单独过滤；跑题过滤还需满足概率至少0.55、超过最优话题0.15及用户当前置信度门槛。录制中的关注内容更新固定于后续入队任务，历史可主动重判；重判保留seq并递增analysis_revision。details.dimensions保存四维模型结果，program_policy记录程序依据，prompt_usage记录实际token；完整字段见实时修订接口文档。
 
 ### summary（结构化纪要与原句来源）
 
@@ -106,13 +167,12 @@ WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15
 未知字段、不完整 JSON、无效来源、空纪要和超出 `llm.summary_max_chars` 的纪要
 均报错，不截断返回 JSON，不自动重试或替代内容。
 
-API 提供方必须支持严格 JSON schema `response_format`；本机 Ollama 使用 `format`
-传递同一 schema。不支持协议的服务直接返回错误。
+默认DeepSeek使用 `response_format: {"type":"json_object"}`，schema写入提示并由本地Pydantic校验。关闭json_mode时使用严格JSON schema response_format；本机Ollama通过format传递schema。不支持当前配置的服务直接报错。
 协议依据：[OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)、
 [Ollama Structured Outputs](https://docs.ollama.com/capabilities/structured-outputs)。
 结构与编号校验不证明语义忠实度；真实 API/Ollama 输出仍需按 T003 验收。
 
-当前会话和纪要仅保存在运行进程中，重启后原句与来源查询不可恢复；持久化由 T005 完成。
+来源查询只支持当前运行会话；原稿、分析与总结同时持久化到会议文件夹，重启后通过会议接口读取。
 
 ### 其余事件
 
@@ -142,7 +202,7 @@ API 提供方必须支持严格 JSON schema `response_format`；本机 Ollama �
 
 | 方法与路径 | 请求体 | 返回 |
 |---|---|---|
-| GET /api/state | — | session_id、topics、current_topic、strength、effective、stats、summary_ready |
+| GET /api/state | — | session_id、topics、current_topic、strength、effective、stats、summary_ready、profile、context_version、rules、context_history、analysis_backlog |
 | GET /api/sessions/{session_id}/segments?seq=12&seq=13 | — | session_id、segments；每条含 seq、text、created_at |
 | POST /api/strength | {"strength": 0-100} | 生效后的强度 |
 | POST /api/topics | {"name": "...", "description": "..."} | 话题表 |
@@ -179,6 +239,8 @@ decision 新增 `source_ids: array[int]`、`start: number|null`、`end: number|n
 | sentences[].type / session_id / source_id / text | string / string / int / string | transcript 类型、会话、原文编号和正文 |
 | sentences[].start / end / media_id | number或null / number或null / string或null | 媒体时间和编号 |
 | sentences[].decisions | array[object] | 对应的实际 decision 对象；等待分析时为空 |
+| raw_stream | array[object] | 未确认中间输出日志，不能拼接当成原稿；连续全文按sentences[].text原顺序连接 |
+| raw_stream[].at / text | number或null / string | 中间输出的时间与内容，后续可能被修正 |
 | media_id | string 或 null | 最近导入媒体编号 |
 | name | string 或 null | 最近导入文件名 |
 
@@ -197,7 +259,7 @@ decision 新增 `source_ids: array[int]`、`start: number|null`、`end: number|n
 
 ### POST /api/audio/stop
 
-请求 JSON `{}`，没有必填业务字段。返回 `stopped: bool`。停止当前文件输入并等待正在进行的文件操作、识别和资源关闭；不表示浏览器 `/ws/audio` 会话已经结束，浏览器输入需发送 finish。仅本机调用。
+请求 JSON `{}`，没有必填业务字段。返回 `stopped: bool`。停止当前文件或系统声音输入，等待正在进行的文件操作、末尾识别、逐句分析和资源关闭；不表示浏览器 `/ws/audio` 会话已经结束，浏览器输入需发送 finish。仅本机调用。
 
 ### POST /api/profile
 
@@ -207,6 +269,110 @@ decision 新增 `source_ids: array[int]`、`start: number|null`、`end: number|n
 
 learning 使用课程话题与学习任务问题；meeting 使用会议话题与行动项问题。响应为 `/api/state` 同样的 session_id、topics、current_topic、strength、effective、stats、summary_ready。操作广播 topics 和 topic_switch；有音频正在处理时返回 409，场景值无效返回 422。此接口不支持任意术语或自由填写倾向。
 
+## 模型管理、识别引擎与词义校对
+
+`POST /api/transcript/{source_id}/audio-recheck`请求JSON空对象，使用当前原句的真实音频来源与时间偏移；`POST /api/meetings/{meeting_id}/audio-recheck`请求`{source_id,password}`，受会议与主题锁保护。同一服务一次运行一个复识别任务，已有任务返回409。结果包含id、source_id、source_revision、original、current、start/end、target_start/target_end、sample_rate/samples、audio_sha256、context、candidates、total_ms、status、note。候选含text、sentences、recognition及elapsed_ms；不确定提示回显不提供采纳操作。start/end指实际送入模型的声音范围，不能作为逐词对时。相同结果不等于识别正确。
+
+实际声音范围包含目标句，优先补足前文并保留后续声音，总长最多45秒。结果增加`reused`：相同声音SHA256、完整识别背景与模型配置的近期比较复用本地结果，`total_ms`为本次读取耗时，候选的`elapsed_ms`保留原识别耗时。安装平台对应的增强录音对照模型且`quality.enhanced_audio_recheck=true`时，候选额外包含`name=增强模型对照`及`model_id`。实时默认模型不随该功能切换。
+
+在线校对开启且`quality.audio_candidate_review=true`时，结果增加`candidate_review`，字段为`source_id/decision/candidate_index/sentence_index/text/reason/evidence_source_ids/model/api_latency_ms/created_at/audio_sha256/context_revisions/note`。`decision=candidate`的两个索引为零起始，`text`由服务端从实际候选的`sentences`提取；`decision=listen`时索引和text为null。接口只接收文字及语境，不接收录音；没有生成新原话或自动采纳。每组比较计入quality.calls一次，达到max_calls或响应无效返回502和JSON detail；原稿及原录音保持。关闭在线功能不影响本地比较。恢复已有有效报告不重复调用接口。
+
+实时原稿PUT增加可选audio_recheck_id，历史原稿修订项同样支持；提供时校验所属原句、版本和实际候选句子，错误或旧版本拒绝。采纳关联保存在原句audio_recheck_adoptions，完整复识别记录保存为会议audio-rechecks.json，GET会议响应增加audio_rechecks。
+
+实时原稿PUT还支持term_original和term_canonical；两个字段同时填写且分别对应ASR原词和采纳文本时，作为用户确认的本场词义保存。学习词表进入effective recognition_context，GET /api/asr/engine增加learned_terms；下一场会议清理。新原句保存audio_ref（id、offset、kind），归档meeting.json的audio_sources映射到实际音频name。旧多音频记录缺少来源映射时拒绝猜测对应关系。
+
+`GET /api/audio-recheck/queue`返回`{enabled,error,recovering,skipped_locked,recovery_errors,jobs}`；`POST /api/audio-recheck/queue`请求`{"enabled":false}`暂停后续自动任务，当前任务仍完成。设置保存在会议根目录`.recheck-settings.json`，跨重启保留；没有保存过时采用`quality.auto_audio_recheck: true`。SSE事件`audio_recheck_queue`携带同样状态，`audio_recheck`携带实时原句比较结果。
+
+`POST /api/audio-recheck/queue/recover`请求JSON空对象，重新扫描未上锁会议中的未完成复查，返回队列状态；已有恢复扫描时409。启动后自动扫描，recovering表示正在扫描，skipped_locked为跳过的上锁目录数，recovery_errors包含无法读取的会议标识及原因；单个会议的JSON/文件错误公开报告并停止恢复该会议，其他会议继续。
+
+自动任务仅从当前版本的语段校对annotations中选取inferred/unsure、原词仍存在且录音范围有效的句子。按session_id、meeting_id、context_version和audio_ref/起止范围去重；各句结果拥有独立id、source_revision，共享comparison_id。任务包含source_ids/source_revisions、annotations、state/message、results；状态为queued/waiting/running/completed/stale/error/cancelled。音频输入繁忙时等待，空闲后每15秒最多开始一段；当前录制期间不运行自动复识别，开始新输入会等待已经执行的比较。最多40段等待任务，超出时明确显示error，可手动复查。失败不自动重试，原稿不自动改写。
+
+任务状态与依据保存为会议`audio-recheck-queue.json`，GET会议增加audio_recheck_queue；结果仍在audio-rechecks.json。任务额外保存context_snapshot与archive_fingerprint，后者包括原会议背景、已确认术语及目标原句的文字、修订、删除标记和录音关联。重启恢复queued/waiting/running/cancelled任务，已修改的会议内容使旧任务stale；缺少快照的旧任务error，不猜测背景。已保存且指纹/修订匹配的比较结果直接复用，全部完成时不重复推理。历史及恢复结果携带meeting_id/group_source_ids/archive_fingerprint，保存前再次检查；group_source_ids属于同一声音范围，各原句保持独立采纳编号。
+
+恢复任务restored为true，meeting_name用于显示，点击原句应打开meeting_id对应历史详情，不能把旧source_id当作新会话编号。上锁目录跳过，解锁后可重新扫描；保存期间锁定则显示error/storage_error，禁止绕过访问锁。未归档PCM通过原audio_ref的有效UUID与录音日志目录读取，缺少对应日志或文件录音尚未归档时明确报错。恢复范围为复查任务，音频采集与文件转写不会因恢复队列自动重启。
+
+以下接口要求本机或已配对设备；写入请求必须声明application/json。
+
+| 接口 | 请求 | 成功响应 |
+|---|---|---|
+| GET /api/models | 无 | models: [{id, name, kind, installed, target}]、progress: {model, state, percent, downloaded_bytes, total_bytes, error} |
+| POST /api/models | JSON {"model": "sensevoice"} | 202，{model, state: started}；下载进度查 GET /api/models 的 progress |
+| GET /api/asr/engine | 无 | {engine: qwen3/sensevoice/whisper, recognition_context: {focus, terms, version}} |
+| POST /api/asr/engine | JSON {"engine": "sensevoice"} | {engine}；切换在下次监听或导入时生效 |
+| GET /api/quality | 无 | {enabled, available, calls, error, state, annotations, context_suggestion, assessments, sentence_checks}；state为idle/reviewing/error；annotations仅含当前会议/原句修订/背景版本有效的结果 |
+| POST /api/quality | JSON {"enabled": true} | {enabled} |
+| POST /api/quality/review | JSON {"source_ids": [1, 2]}，可省略source_ids | {reviewed, applied}；省略时选择最近20句；手动请求允许重新检查同一修订/场景，仅处理当前会议。未启用返回409，编号非正整数或超过200项返回422，锁定会议返回409 |
+| POST /api/context/suggest | JSON {} | 202，{focus, terminology, topics}；同时广播 context_suggestion 事件 |
+| GET /api/settings | 无 | {provider, model, key_configured, key_hint, summary_ready, summary_error}；密钥永不回显完整值 |
+| POST /api/settings/key | JSON {"api_key": "sk-…"} | {summary_ready, quality_available}；写入 ~/.stream-filter.env 并热启用，无需重启 |
+
+model 取值 sensevoice / laya-fp16 / laya-int8。sensevoice 从公网 GitHub 发布包下载（约 229MB，校验 host 拒绝私网与环回地址），laya 两个变体从 Hugging Face 拉取；打包环境的下载目录为 `~/Documents/Stream Filter/Models`（包内资源只读）。同一时间只允许一个下载任务，进行中再次请求返回 409；模型已安装返回 409；失败保留 error 与原因，不留半成品。
+
+engine 切换在音频处理中返回 409；切 sensevoice 时模型未安装返回 409 并提示先下载。切换会重建识别器，不影响已保留的转写。
+
+quality 按完整语段结合最近6条前文、关注目标、术语和规则执行分类复核与词义校对。凭据从 `~/.stream-filter.env` 或环境变量 DEEPSEEK_API_KEY 读取，指定模型为deepseek-flash。默认新内容满180字或最早一句等待45秒后调用，每批最多20句、约3200字，保持单句完整。没有凭据时本地功能可用。suggest生成场景建议，用户确认后通过POST /api/context应用。
+
+复核返回annotations、context_suggestion、assessments及sentence_checks。sentence_checks每句恰好一项，包含source_id、verdict（clear/suspect/incomplete）、reason；clear仅表示没有发现明显文本异常。annotations包含source_id、original、candidates、reason、status（inferred/unsure）、issue_type（term/syntax/fragment/contradiction）、evidence_source_ids、source_revision、context_version；suspect必须对应异常片段，clear不能同时含异常注释。候选没有其他引用原句的逐字支持或人工词义确认时标记unsure；没有候选也保留异常，不自动覆盖原文。
+
+assessment字段为source_ids、topic、relevance（related/unrelated/uncertain）、kind（knowledge/decision/action/question/chitchat/other）、value（0–10）、action_item、reason、evidence（source_id、quote）。软件按实际原句构造quote，分类与逐句质量检查均须完整覆盖本批编号且不重复。自动批次最多20句/3200字，其中最多三句回访已有存疑内容；只有新增后文时再次回访。结束检查以已读后文编号防止无限请求。请求失败不无限自动重试，手动请求可以重试。
+
+符合当前文本修订与场景版本的复核更新已有decision，details.semantic_review保留复核依据，details.laya_result保留原始Laya结果；原始Laya概率不作为API概率展示。过期报告不会覆盖新版本。未设置明确关注范围时，unrelated不能直接过滤；uncertain保留并标记复核。每个原句附semantic_reviews，完整批次存reviews.json。max_calls为配置中的运行期间调用上限；错误通过quality_error显示。复核、总结、绘图分别调用服务。
+
+SSE新增quality_progress（state=reviewing、source_ids、calls）、quality（enabled、state、calls、applied、annotations、context_suggestion、assessments）、quality_error（error）、quality_switch（enabled）；复核更新沿用decision事件，并发布summary_invalidated。会议归档依次发布meeting_saved、meeting_summary_progress（state=reviewing/summarizing）、meeting_summary、meeting_structure_progress和meeting_structure；各项错误单独显示，已保存原稿仍可读取。
+
+## 内嵌教程与会议结构图
+
+| 方法与路径 | 请求 | 响应 |
+|---|---|---|
+| GET /api/help/{document} | document为guide/components/changes | 200 text/markdown完整文档，只读取软件内白名单；未知名称404 |
+| GET /api/structure | 无 | {enabled, available, generating}；当前运行有会议时增加meeting_id、structure、stale；锁定会议要求通过会议详情访问 |
+| POST /api/structure/settings | {"enabled":true} | {enabled}，结束后自动绘图开关，当前运行期间有效 |
+| POST /api/structure | {"meeting_id":"会议编号","password":""}，两个字段可省略 | 完整结构图；省略编号使用当前会议，过程中先保存已确认原稿。无会议409、同会议生成中409、无密钥409、结果校验或版本过期拒绝；该请求等待生成完成 |
+
+structure字段：title、model、created_at、source_fingerprint、summary_review_fingerprint、parts、covered_source_ids、sections、audit。section为{part,title,points}；point为{title,detail,kind,evidence,audit_point_ids}，kind为knowledge/decision/action/question/context，evidence为{source_id,quote,reading}。全部有效原句按连续字符数分批，默认每批24000字，保留超长单句；整场复核预算默认180000字，超出时明确失败。covered_source_ids表示实际送入分析的原句，引用表示要点依据，不表示全部原句均成为图形要点。
+
+结构图存于会议structure.json，会议GET响应增加structure；meeting.json增加structure_stale。生成期间原稿、判断或有效总结复核变化则拒绝写入旧结果。原稿修订、重新判断、总结更新后标记图需要更新。SSE：meeting_structure_progress为{id,state,phase,completed,total}，state保留generating，phase为analyzing/reviewing/organizing，completed为已完成步骤数，total包含整场原稿复核和已确认要点整理。meeting_structure为{id,structure}；meeting_structure_error为{id,error}；后台结束流程错误为meeting_completion_error（id、error）。前端支持主题概览、展开、搜索和完整SVG导出。
+
+草稿先按完整原稿复核，audit为{method:"whole_meeting_context",model,records,note}。record包含point_id、status（supported/corrected/removed/uncertain）、title、detail、kind、reason、draft、evidence；补充要点的draft为null、point_id以addition-开头。可靠解释与不清引文分开记录，只有supported/corrected进入确认结构图。每个草稿恰好复核一次，每个确认要点恰好归组一次，章节与分组标题必须逐字来自该组已复核标题。
+
+structure还包含requests（本次实际请求数）、reused_requests、original_sections、original_points、part_source_ids；整场整理后的point有merged_point_ids、audit_point_ids和parts。section的part表示最早来源批次，parts列出全部来源批次；消费端按title/points展示。单个要点最多引用60条实际原句，整场复核允许引用后续讲评来源，不限于草稿原批次。
+
+会议structure-progress.json保存每个步骤的实际响应、输入指纹和校验状态；模型、关注内容、原稿、系统说明或schema变化会使对应步骤重新请求。相同且已验证的步骤复用，失败响应保留但不复用；最终structure.json仅在所有步骤通过后更新。缓存与会议一同受文件夹锁保护，删除会议时一同删除。
+
+密钥配置：POST /api/settings/key 把密钥写入 `~/.stream-filter.env`（保留文件内其他条目），注入当前进程并立即启用会议总结与词义校对，服务全程无需重启。首次使用未配置密钥时服务照常启动，摘要不可用并在 GET /api/settings 的 summary_error 说明原因。
+
+## 会议记录库
+
+记录落在真实目录（默认 `~/Documents/Stream Filter/Meetings/`）：`<主题>/<会议文件夹>/` 内含meeting.json（元信息）、transcript.txt（原始ASR全文）、transcript.json（原稿、判断、注记及修订）、context.json（场景与规则版本）、summary.md（总结）、audio/（原始音频）、.lock.json（软件内锁定）。暂停续录与分段并入同一会议。上锁后会议详情与编辑要求密码。以下接口要求本机或已配对设备：
+
+| 接口 | 请求 | 成功响应 |
+|---|---|---|
+| GET /api/meetings | 无 | topics: [{name, meetings: [{id, name, started_at, ended_at, duration_s, locked, has_summary, sentence_count}]}] |
+| POST /api/meetings/topics | JSON {"name"} | 201 {name}；重名 409 |
+| PATCH /api/meetings/topics/{name} | JSON {"name": "新名称"} | {name}；真实目录与下属会议元信息同时更新；文件夹已锁定、名称重复或音频处理中返回 409 |
+| GET /api/meetings/{id}?password= | 无 | {id, meta, sentences, summary, locked}；上锁且密码错误或缺失 404 |
+| PUT /api/meetings/{id}/transcript | JSON {"password"?, "sentences": [{source_id, text, deleted?}]} | {updated}；source_id=0 新增人工补充，deleted=true 隐藏删除；原稿保留，修订重新进行 Laya 分析 |
+| PUT /api/meetings/{id}/summary | JSON {"password"?, "text"} | {saved} |
+| PATCH /api/meetings/{id} | JSON {"name"? , "topic"?, "password"?} | 改名或移动主题（目标主题不存在则新建） |
+| DELETE /api/meetings/{id} | JSON {"password"?} | {deleted}；删除会议文件夹全部内容 |
+| POST /api/meetings/{id}/lock | JSON {"password"} | {locked: true} |
+| POST /api/meetings/{id}/unlock | JSON {"password"} | {locked: false} |
+| POST /api/meetings/{id}/summarize | JSON {"password"?} | 202 {saved}；全部未删除原句按字符预算分批总结，包含人工修订；未配置在线服务时可手工编辑总结 |
+| POST /api/meetings/{id}/review | JSON {"password"?: string} | 200 {quality: array, review_batches: int}；完整检查未核验且未删除的原句，逐批保存后返回 |
+| POST /api/meetings/topics/{name}/lock | JSON {"password"} | 主题锁定后隐藏会议列表，并限制下属会议和音频访问 |
+| POST /api/meetings/topics/{name}/unlock | JSON {"password"} | 验证密码后移除主题锁 |
+| GET /api/meetings/{id}/audio/{name}?password= | 无 | 历史音频播放，支持 Range；验证主题及会议密码 |
+
+锁定功能限制软件内访问，磁盘文件保持原有格式，可以通过文件管理器直接读取。主题可用于分别管理使用者或会议类别。会议详情返回 path 字段显示实际目录。锁定主题前请先解除其下会议的独立锁，以便统一管理密码。
+
+会议详情的`quality`按原句返回`source_id`、`verdict`、`reason`、`issues`及有效检查的`batch_id`。`verdict`为`unchecked`（未完成当前版本检查）、`clear`（未发现明显文本异常）、`suspect`（存在具体疑点）、`incomplete`（语意缺失）、`manual`（人工修订）。`clear`不表示逐字准确。`issues`包含实际原文片段、候选、原因、状态及证据编号；无依据的候选保持空数组。
+
+整场检查要求已开启在线核验且已配置指定服务，否则409；密码或版本冲突409，在线请求、响应校验或次数上限失败502。请求完成前通过`meeting_quality_progress`发送`id: string`、`completed: int`、`total: int`，数字表示本次缺失检查覆盖进度。部分失败时已成功保存的批次保留，再次请求只处理仍未检查的句子。背景、目标及实际前后文变化会使旧检查失效。原始ASR、人工修订与音频保持，后续分类单独保存并保留原Laya结果。
+
+结束会议、重新总结及生成结构图会补查缺失原句。检查失败时停止后续自动生成，原稿与录音可继续读取。逐句核验状态随来源进入总结与图形复核，存疑或未检查来源不能作为正式结论；本地摘录也将这类原句单独列出。已保存的人工总结不会自动覆盖。
+
+会议 id 即文件夹名，含路径分隔符或 `..` 的 id 直接拒绝。会议保存时写入 summary.md：未启用在线服务时依据 Laya 判断摘录要点与行动项，可人工修改；已启用在线服务时对完整原稿分批生成总结。在线总结失败发布 summary_error 事件，不影响转写与过滤。在线请求使用可配置输出上限，Flash 默认关闭思考模式；原始校对候选保留推断状态，需人工核对。
+
 ### 错误与消费顺序
 
 | 状态 | 触发条件 |
@@ -214,16 +380,108 @@ learning 使用课程话题与学习任务问题；meeting 使用会议话题与
 | 401 | 非本机且设备未配对或凭据失效 |
 | 403 | 远程设备调用本机管理接口 |
 | 404 | 媒体未登记或文件不存在 |
-| 409 | 音频输入占用，或处理期间修改场景 |
+| 409 | 音频输入占用、切换固定profile时仍在处理音频，或修订/场景版本冲突；自由引导可在处理中提交 |
 | 415 | 写入请求未声明 JSON |
 | 416 | 请求无效媒体字节范围 |
-| 422 | 场景值无效等明确参数校验失败 |
+| 422 | 场景值无效、规则或场景提示预算超限等明确校验失败 |
 
 部分控制接口当前使用 dict 接收 JSON，字段缺失尚无完整统一校验；不能宣称所有错误输入都会返回 422。
 
 消费顺序：配对或本机连接 → GET /api/state 与 GET /api/transcript → 订阅 /events → transcript 按原文编号累积 → decision 按 source_ids 更新对应原文 → 选句通过 media_id 和 start/end 回听。stream_gap 后重新查询完整原文并去重；服务重启提示内存记录已清空。
 
-持续系统声音的应用枚举、启动/停止状态、自由倾向、最终全会话纪要接口尚未实现，不属于本节已交付合同。
+### 录制前与录制中引导：POST /api/context
+
+前端由app.js提交，后端由server/app.py处理。JSON请求成功返回200状态对象；错误采用HTTP状态与JSON detail字段，没有业务code包装。请求要求Content-Type: application/json，本机或已配对连接受通用访问规则约束。
+
+| 请求字段 | 类型 | 必填 | 规则 |
+|---|---|---|---|
+| focus | string | 否 | 默认空字符串，最多1000字符；当前内容与关注要点 |
+| terminology | string | 否 | 默认空字符串，最多1000字符；术语及人工纠正提示 |
+| topics | array[object] | 否 | 默认空数组，最多4项；focus非空时可提供具体话题 |
+| topics[].name | string | 否 | 处理时转字符串、去空白并截取16字符；空名称忽略 |
+| topics[].description | string | 否 | 空描述使用名称；进入Laya的话题选项 |
+
+| 响应字段 | 类型 | 说明 |
+|---|---|---|
+| session_id | string | 当前处理会话标识 |
+| topics | object | 动态话题名到描述字符串的映射 |
+| current_topic | string | 当前话题 |
+| strength | int | 当前过滤强度 |
+| effective | object | 当前有效阈值，包含keep_min、high_value、topic_min_confidence、action_min_confidence |
+| stats | object | segments、filtered、high_value、action_items为累计整数，char_reduction为比例 |
+| summary_ready | bool | 是否启用在线/生成式总结器 |
+| note | string | 生效说明；音频未占用时为空字符串 |
+| profile / context_version | string / int | learning或meeting；本次更新后的场景版本 |
+| rules / context_history / analysis_backlog | array / array / object | 当前规则、场景快照与等待状态，嵌套字段见实时修订接口文档 |
+
+请求字段类型或长度错误422；访问规则错误401/403。音频处理中允许提交，Qwen3每次解码读取最新的focus与terminology，两者合计最多600字，超限422且不修改当前上下文。场景与术语同时进入后续Laya分析和在线校对。SenseVoice没有术语提示能力；Whisper提示在下次录制生效。清空focus恢复默认话题。此接口不重写已有ASR文字，也不表示历史句子已重新分析。识别记录的recognition保存实际使用的focus、terms、version、runtime和timestamp_precision；Qwen3目前时间精度为utterance。
+
+`GET /api/asr/engine`返回当前engine和recognition_context，另有`enhanced_recheck:{model_id,installed,enabled}`说明当前平台录音对照模型。`POST /api/asr/engine`可选择`zipformer`、`qwen3`、`sensevoice`或`whisper`；音频进行中返回409。Qwen3按平台使用MLX或ONNX，模型缺失返回409并提示在软件内下载。
+
+`POST /api/models`另支持`qwen3-mlx-recheck`（Apple芯片MLX 1.7B 8bit）与`qwen3-recheck`（ONNX 1.7B int8），使用固定模型版本，独立于实时识别模型安装。下载直接写入目标模型目录，不额外保留全量权重副本；失败原因由progress.error报告。
+
+历史会议详情增加summary_audit，保存整场语境复核的逐项处理、修改原因和软件从原稿直接复制的证据。summary_stale为true时该复核已经过期。自动总结按原稿版本检查后写入summary.md与summary-audit.json；人工编辑总结移除自动复核文件。相同输入的成功服务结果保存在summary-progress.json中复用，生成错误经summary_error显示。识别提示疑似回显经asr_uncertain发布，保存在raw_stream，不进入确认原稿、Laya与总结。
+
+### 暂停续录：POST /api/audio/pause
+
+本机JSON空对象请求。处理顺序：停止采集、排空本段识别与分析、保存本段音频及原稿、保留进行中的会议，然后返回202。返回之前可能等待末尾音频处理；202不表示异步忽略保存。
+
+| 响应字段 | 类型 | 说明 |
+|---|---|---|
+| paused | bool | 成功固定true |
+| meeting | string | 当前会议目录标识 |
+| sentences | int | 当前处理进程的累计原句数，包含此前会议 |
+
+无进行中的采集或未关联live会议返回409。暂停完成后，POST /api/audio/live按原会议续录；再次开始不会新建会议。各段音频留在同一audio目录，duration_s累计各段采集时长。暂停状态下POST /api/audio/stop结束并归档原会议。监听状态与会议保存状态分别处理。
+
+### 平台字幕：POST /api/subtitle/import
+
+本机JSON请求。服务先实际获取字幕，成功后202启动Laya分析与会议保存，因此请求可能等待平台响应；202不表示整场分析或总结已完成。
+
+| 请求字段 | 类型 | 必填 | 规则 |
+|---|---|---|---|
+| url | string | 是 | 8–2000字符；支持的公网视频地址 |
+| topic | string | 否 | 默认空字符串，最多60字符；空值使用未分类 |
+| name | string | 否 | 默认空字符串，最多60字符；空值使用“视频字幕导入” |
+
+| 响应字段 | 类型 | 说明 |
+|---|---|---|
+| started | bool | 成功固定true |
+| lines | int | 下载的原始字幕条数 |
+
+已占用输入409；获取失败或没有所选语言字幕422 detail；请求类型或长度错误422。公网地址校验异常仍存在未统一转换为HTTP错误的缺口。每次下载使用独立目录，防止读入上次视频字幕。SRT解析后合并碎行用于Laya；原始字幕条目另存raw_stream。当前实现仅消费SRT文件，平台仅提供其他格式时不能宣称支持完整导入。
+
+### 保存事件消费顺序
+
+前端先订阅事件，然后启动录制。停止后继续显示末尾识别状态；meeting_save_progress的state=saving表示归档正在执行，meeting_saved表示文件已写入，可立即查询会议；meeting_summary_progress表示后台生成总结，meeting_summary表示总结文件写入完成。进度目前没有百分比，界面使用不定进度条。
+
+| 事件 | 字段 | 类型与说明 |
+|---|---|---|
+| meeting_save_progress | state、id | state为saving/discarded；saving包含string id，discarded可无id |
+| meeting_saved | id、sentence_count | string目录标识、int本次保存的新句数，累计句数以会议详情为准 |
+| meeting_summary_progress | id、state | string目录标识，state固定summarizing |
+| meeting_summary | id | string目录标识 |
+| summary_error | id、error | 会议总结失败含string id及错误；实时摘要错误可只有error |
+
+总结失败不撤销已保存的原稿和音频。会议新增transcript.txt保存原始确认文字的连续全文；人工修订保存在transcript.json中。
+
+### macOS 电脑声音与麦克风
+
+以下接口全部仅本机调用；非本机返回 403，写入请求必须声明 application/json。
+
+| 接口 | 请求 | 成功响应 |
+|---|---|---|
+| GET /api/audio/sources | 无 | supported: bool、permission: on-start/unavailable、microphone_permission: granted/required/denied、applications: [{pid: int, name: string, bundle_id: string}]；软件列表读取不请求录屏权限 |
+| POST /api/audio/permission | JSON {} | 兼容旧客户端，仅返回 permission: on-start；权限在开始所选软件录制时由系统请求 |
+| GET /api/audio/live | 无 | 当前监听状态 |
+| POST /api/audio/live | JSON {"pid": 123} | 202，已接受的启动状态；模型与采集后台初始化 |
+| POST /api/audio/live | JSON {"source": "microphone"} | 202，使用系统当前麦克风，首次使用由系统请求权限 |
+
+source 默认为 application，可取 application 或 microphone。application 必须提供当前列表内的正整数 pid；省略或传入0返回422，不提供全局声音采集。microphone 使用系统当前输入设备，采集本人讲话与外界声音。可选 topic、name 指定保存文件夹与会议名称。按软件采集使用 Core Audio 进程音频，包含所选应用的音频子进程，不请求录屏权限，需要 macOS 14.2 或以上版本。参数无效422，软件已退出404，输入已占用409，捕获组件或权限不可用503。软件列表包含普通应用窗口进程，同一浏览器的多个标签页属于同一来源。麦克风与软件声音分别选择。
+
+状态字段：state 为 idle/starting/listening/stopping/stopped/error；name 为软件名称或 null；seconds 为接收的实际 PCM 时长；level 为最近一块归一化 RMS；error 为错误文本或 null。开始后另有 pid、run_id、lag_seconds，run_id 为此次监听标识，lag_seconds 为已接收但尚未完成本轮识别的时长。事件流发送 type=live_audio 及相同字段，通常每秒更新；页面重连时以 GET 查询恢复当前状态。202 不表示已经开始采集，须等待 listening；停止成功须等待 stopped。
+
+电脑声音和原生麦克风共用流式识别与逐句分析，发送partial、transcript、decision事件，source_id和source_ids规则不变。录制原始PCM同步写盘，暂停或结束归档WAV，历史会议音频接口可回听；实时原句media_id仍为null。句子时间来自识别词时间，不能作为系统墙钟时间。停止请求可能先返回，必须等待meeting_saved确认归档；发生识别错误不会生成替代文本。
 
 来源查询仅支持当前运行会话，必须提供 1–100 个正整数 `seq`，按查询顺序返回原句。
 非法或缺失编号参数返回 422；任一编号不存在或会话不匹配返回 404，整个请求失败。

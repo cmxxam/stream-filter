@@ -1,8 +1,23 @@
 # A/B 接口核查与开发责任
 
-日期：2026-10-09。当前桌面交付基准 `0fe1bf1`。本文描述当前接口差异与接续任务；未收到 B 的版本确认或 Windows/手机真实交付记录，不能标记双方联调完成。
+公共源码版本为0.3.1。完整字段、权限、错误及事件以[api.md](api.md)和[实时修订接口](实时修订接口.md)为准，工作顺序统一读取[开发计划](development-plan.md)。接口文档存在不代表消费端已经完成集成测试。
+
+## 0.3.1接入要求
+
+- 识别新增hybrid及独立asr_hybrid_provider/asr_hybrid_mode；复核错误读取live_audio.verify_error，复核用量读取verify_billed_seconds。
+- 原句按(session_id,source_id)更新，recognition.asr_verify和asr_hybrid_compare表示同一句的云端对照，不新增口播句；人工revised优先。
+- 分类新增hybrid；details.engine_notes说明实际模型、耗时及错误，失败不显示成云端已复核。
+- transcript/current_sentence保留可选speaker；编号仅表示本场说话人。模型列表分别读取role、installed和recommended。
+- 桌面包包含启动必需Laya；可选ASR模型通过软件内下载，手机不下载本地模型。桌面仍监听127.0.0.1动态端口，手机联调使用配对的通用局域网服务。
+- Windows和手机由B交付，当前未验收。B需提供基准提交、系统/设备版本、真实PCM、重连、撤销和尾句记录；A维护公共服务、接口、配置和依赖。
 
 ## 当前分工
+
+术语核验使用PUT /api/meetings/{meeting_id}/terms；会议详情包含confirmed_terms、原句term_reading，结构图包含confirmed_terms及evidence.reading。evidence.quote保留原始ASR，界面分别标识原文与校订阅读。确认更新会标记总结/结构图过期，冲突或无原句依据拒绝保存。
+
+长图生成事件meeting_structure_progress使用state=generating，phase区分analyzing/organizing；total包含整场整理步骤。structure包含请求/复用数量、分批输入编号与合并来源；section.part表示最早来源批次，parts包含全部来源批次。通用展示读取title/points。
+
+语段复核包含assessments、decision.details.semantic_review/laya_result、原句semantic_reviews、会议review_batches/structure和structure_stale。消费端同时处理手动复核、结构图生成/设置/状态和内嵌教程事件，不丢弃原始判断。
 
 | 内容 | A | B |
 |---|---|---|
@@ -22,18 +37,20 @@ B 修改 `asr/platform/windows.py` 及 Windows 测试；手机新增页面与资
 
 | 接口 | 当前事实 | 尚缺 |
 |---|---|---|
-| `AsrSource` | `chunks_async()` 输出 16kHz、单声道、PCM16 little-endian；`close()` 释放资源 | Windows 的实际实现、异步停止与错误处理说明 |
-| macOS 采集 | 独立模块有 `wait_started()`、`aclose()`；实际系统播放采集通过 | 尚未接入当前桌面服务；现有捕获范围是显示器关联系统声音，未实现选定应用 |
-| SSE / WebSocket 事件 | 配对、续传、decision 与 summary 已有定义 | 最新 transcript、source_ids、媒体时间字段此前未同步到公共文档；B 消费端未验收 |
+| `AsrSource` | 抽象接口仍写chunks_async与同步close；当前macOS实际使用SystemAudioSource.chunks异步迭代、异步close和request_stop，格式为16kHz单声道PCM16 little-endian | 公共适配器和Windows实际实现尚未统一，不能按抽象类名字宣称兼容 |
+| macOS采集 | Core Audio指定应用进程或硬件麦克风；不提供全系统声音选项；同一浏览器多个标签页属于一个应用来源 | 软件隔离、即时性、人工准确率与长时间会议仍待验收；Windows模块仍须独立交付 |
+| SSE / WebSocket 事件 | 配对、续传、transcript、decision、summary、保存进度及编号关系见api.md | B 消费端未验收 |
 | 录音与全文 | 桌面基准已有 `/api/transcript`、媒体回听、原文导出、场景切换 | 不代表 Windows 包或手机端已经包含这些接口 |
 | 手机连接 | 通用服务具有配对通道；当前桌面包仅监听环回地址和动态端口 | 尚未开放桌面包的局域网访问，不能据此认定手机已能连接 |
-| 直播输入控制 | 当前浏览器音频通过 `/ws/audio`；文件通过 `/api/file` | 系统应用列表、持续监听启动/停止/状态的正式 HTTP 接口尚未实现 |
-| 用户倾向 | `/api/topics` 增加话题，`/api/profile` 支持 learning/meeting | 自由填写关注问题、术语与摘要形式的完整会话配置尚未实现 |
-| 摘要 | API/Ollama 适配与来源校验代码已有 | 真实服务输出未验收；DeepSeek JSON 输出模式需要单独适配 |
+| 直播输入控制 | 浏览器音频通过 `/ws/audio`；文件通过 `/api/file`；软件列表、权限与持续监听使用 `/api/audio/sources`、`/api/audio/permission`、`/api/audio/live` 和 `/api/audio/stop` | 新接口目前仅支持 macOS 和本机操作，Windows 接入须明确能力与错误行为；字段见 `api.md` |
+| 用户倾向 | `/api/context`支持录制前/录制中引导；规则可增删改，场景入队冻结，历史可按当前版本重判；原句可修订并重新交给Laya与总结输入 | SenseVoice不支持提示词；规则和修订不能保证恢复音频真值，在线总结内容质量未通过 |
+| 摘要 | API/Ollama适配、DeepSeek JSON模式与来源校验已有，整场分批总结后台生成 | 真实服务曾输出错误；分批结果缺少整场综合整理，不能认定内容质量通过 |
 
 `event_id` 是事件续传游标；`source_id` 是 ASR 原文编号；`seq` 是 Laya 决策编号。三者不能混用。`decision.source_ids` 连接决策与原文；摘要 `source_seqs` 当前引用决策编号，查询原句或回听时还需映射到 ASR 原文。
 
-## 本轮任务顺序
+B消费新增事件时：原文以revision去重；判断以(session_id,seq,analysis_revision)更新现有项；收到context_version更新设置；analysis_backlog显示等待与错误。不可把重判当作新增原句。AsrEvent新增可选asr_batch_ms，现有构造参数兼容；没有实测值时保持null。确认到发布时间不包含ASR与采集等待。
+
+## 集成交付要求
 
 | 工作 | 负责人 | 验收 |
 |---|---|---|

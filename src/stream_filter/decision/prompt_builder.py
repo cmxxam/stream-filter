@@ -1,13 +1,16 @@
 import json
 
 MASK_STR = "[MASK]"
-MAX_OPTION_TOKENS = 48
 DEFAULT_SPECIALS = {
     "cls_token": "[CLS]",
     "sep_token": "[SEP]",
     "mask_token": "[MASK]",
     "pad_token": "[PAD]",
 }
+
+
+class PromptBudgetError(ValueError):
+    pass
 
 
 def serialize_state(state: str | dict | list) -> str:
@@ -111,13 +114,13 @@ def build_prefix(tok: TokenHelper, q: dict, head_max_len: int) -> tuple[list[int
     """
     opts = render_options(q)
     head_ids = tok.encode("{} question: {}".format(q["t"], str(q["ins"])))
-    opt_ids = [[tok.mask_id] + tok.encode(" " + opt)[:MAX_OPTION_TOKENS] for opt in opts]
-    opt_budget = head_max_len - sum(len(o) for o in opt_ids)
-    if opt_budget < 16:
-        per = max(4, (head_max_len - 16) // max(1, len(opt_ids)))
-        opt_ids = [o[:per] for o in opt_ids]
-        opt_budget = head_max_len - sum(len(o) for o in opt_ids)
-    head_ids = head_ids[: max(8, opt_budget)]
+    opt_ids = [[tok.mask_id] + tok.encode(" " + opt) for opt in opts]
+    required = len(head_ids) + sum(len(o) for o in opt_ids) + 3
+    if required > head_max_len:
+        raise PromptBudgetError(
+            f"问题说明与{len(opts)}个选项需要{required} tokens，问题预算为{head_max_len}；"
+            "请缩短关注内容或判断规则，全部选项和规则均未截断"
+        )
 
     ids = [tok.cls_id] + head_ids + [tok.sep_id]
     markers = []
@@ -131,19 +134,40 @@ def build_prefix(tok: TokenHelper, q: dict, head_max_len: int) -> tuple[list[int
 def finish_sequence(
     tok: TokenHelper, prefix: list[int], markers: list[int], state_ids: list[int], max_len: int
 ) -> tuple[list[int], list[int]]:
-    """拼上 state tokens 并截断到 max_len，丢弃越界的 marker。"""
+    """完整拼接正文；超限立即报告。"""
     room = max(0, max_len - len(prefix) - 1)
-    kept = state_ids[:room]
-    ids = (list(prefix) + kept + [tok.sep_id])[:max_len]
-    return ids, [m for m in markers if m < max_len]
+    if len(state_ids) > room:
+        raise PromptBudgetError(
+            f"当前正文与场景需要{len(state_ids)} tokens，可用正文预算为{room}；原文已保留，当前分析未执行"
+        )
+    return list(prefix) + state_ids + [tok.sep_id], list(markers)
 
 
 def build_sequence(
-    tok: TokenHelper, state, q: dict, max_len: int, head_max_len: int
-) -> tuple[list[int], list[int], int]:
+    tok: TokenHelper, state, q: dict, max_len: int, head_max_len: int, *, with_usage: bool = False
+) -> tuple:
     prefix, markers = build_prefix(tok, q, head_max_len)
     state_ids = tok.encode(serialize_state(state))
     ids, markers = finish_sequence(tok, prefix, markers, state_ids, max_len)
     if not markers:
         raise ValueError("问题选项数过多，token 预算内放不下任何一个选项")
-    return ids, markers, len(render_options(q))
+    count = len(render_options(q))
+    if with_usage:
+        return (
+            ids,
+            markers,
+            count,
+            {
+                "total_tokens": len(ids),
+                "prefix_tokens": len(prefix),
+                "state_tokens": len(state_ids),
+                "max_tokens": max_len,
+                "head_max_tokens": head_max_len,
+                "instruction_tokens": len(tok.encode(str(q["ins"]))),
+                "option_tokens": [len(tok.encode(" " + option)) for option in render_options(q)],
+                "options_requested": count,
+                "options_retained": len(markers),
+                "truncated": False,
+            },
+        )
+    return ids, markers, count

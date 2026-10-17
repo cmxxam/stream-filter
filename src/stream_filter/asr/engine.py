@@ -12,6 +12,10 @@ class AsrEvent:
     end: float | None = None
     final_sentence: bool = False
     media_id: str | None = None
+    asr_batch_ms: float | None = None
+    recognition: dict | None = None
+    audio_ref: dict | None = None
+    speaker: int | None = None
 
 
 class AsrSource(ABC):

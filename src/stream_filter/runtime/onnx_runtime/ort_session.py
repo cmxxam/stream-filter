@@ -36,12 +36,16 @@ class OrtDecisionSession(DecisionSession):
         head_max_len: int | None = None,
         batch_size: int = 8,
         providers: list[str] | None = None,
+        intra_op_num_threads: int = 4,
     ):
         self.model_path = model_path
         self.tokenizer_path = tokenizer_path
         self.config_path = config_path
         self.batch_size = batch_size
         self.providers = providers
+        if intra_op_num_threads < 1:
+            raise ValueError("推理线程数量必须大于零")
+        self.intra_op_num_threads = intra_op_num_threads
         self.session = None
         self.calibration = Calibration(config_path)
         self.max_len = max_len or self.calibration.max_len
@@ -49,7 +53,9 @@ class OrtDecisionSession(DecisionSession):
 
     def load(self) -> None:
         so = ort.SessionOptions()
-        so.intra_op_num_threads = 0  # 0 = 使用全部物理核
+        so.intra_op_num_threads = self.intra_op_num_threads
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        so.add_session_config_entry("session.inter_op.allow_spinning", "0")
         self.session = ort.InferenceSession(
             self.model_path,
             sess_options=so,
@@ -70,6 +76,7 @@ class OrtDecisionSession(DecisionSession):
                 f"max_len 配置 {self.max_len} 超出图的固定序列长度 {self.graph_seq_len}"
             )
         self.output_names = [o.name for o in self.session.get_outputs()]
+        self.dynamic_batch = not isinstance(self.session.get_inputs()[0].shape[0], int)
         tokenizer = Tokenizer.from_file(self.tokenizer_path)
         config_sibling = Path(self.tokenizer_path).parent / "tokenizer_config.json"
         self.tok = TokenHelper(tokenizer, str(config_sibling) if config_sibling.exists() else None)
@@ -86,14 +93,25 @@ class OrtDecisionSession(DecisionSession):
         for name, q in questions.items():
             q = dict(q)
             q.setdefault("labels", None)
-            ids, markers, k = build_sequence(self.tok, state, q, self.max_len, self.head_max_len)
-            items.append({"name": name, "q": q, "ids": ids, "markers": markers, "k": k})
+            ids, markers, k, usage = build_sequence(
+                self.tok, state, q, self.max_len, self.head_max_len, with_usage=True
+            )
+            items.append(
+                {"name": name, "q": q, "ids": ids, "markers": markers, "k": k, "usage": usage}
+            )
 
         answers = {}
-        # 图的 batch 维固定为 1，逐题推理。
-        for item in items:
-            answers[item["name"]] = self._run_chunk([item])[0]
-        return {"answers": answers, "latency_ms": (time.perf_counter() - started) * 1000}
+        # 动态 batch 图合并同一正文的问题；固定 batch=1 图逐题执行。
+        chunk_size = self.batch_size if self.dynamic_batch else 1
+        for offset in range(0, len(items), chunk_size):
+            chunk = items[offset : offset + chunk_size]
+            for item, answer in zip(chunk, self._run_chunk(chunk), strict=True):
+                answers[item["name"]] = answer
+        return {
+            "answers": answers,
+            "latency_ms": (time.perf_counter() - started) * 1000,
+            "prompt_usage": {item["name"]: item["usage"] for item in items},
+        }
 
     def _run_chunk(self, chunk: list[dict]) -> list[dict]:
         batch = len(chunk)

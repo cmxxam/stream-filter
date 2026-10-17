@@ -3,19 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>声页 · 录音阅读</title>
+<title>声页 · 实时阅读工作区</title>
 <link rel="stylesheet" href="/static/style.css">
+<link id="theme-link" rel="stylesheet" href="/static/themes/default.css">
+<script>
+try {
+  var savedTheme = localStorage.getItem("stream-filter.theme");
+  if (savedTheme && /^[a-z0-9][a-z0-9-]*$/.test(savedTheme)) {
+    document.getElementById("theme-link").href = "/static/themes/" + savedTheme + ".css";
+  }
+} catch (error) {}
+</script>
 </head>
 <body>
+<nav class="workspace-nav" aria-label="工作区">
+  <div class="nav-brand">声页<small>会议与课堂记录</small></div>
+  <button data-page="live" aria-pressed="true">实时录制</button>
+  <button data-page="library" aria-pressed="false">会议文件夹</button>
+  <button data-page="structure" aria-pressed="false">内容结构图</button>
+  <button data-page="help" aria-pressed="false">使用教程</button>
+  <button data-page="settings" aria-pressed="false">服务设置</button>
+  <section class="sidebar-library" aria-label="会议项目工作区">
+    <div class="sidebar-heading"><span>文件夹</span><button id="sidebar-new-folder" aria-label="新建主题文件夹">＋</button></div>
+    <div id="folder-tree" aria-label="主题和会议"></div>
+  </section>
+  <p>文字、音频与分析<br>保存在这台电脑</p>
+</nav>
 <div id="app">
   <header>
     <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 13v6m6-12v18m5-22v26m5-19v12m6-9v6"/></svg>声页<span>全文留存，逐句理解</span></div>
     <div class="conn" id="conn" role="status">连接中…</div>
     <div class="spacer"></div>
+    <button id="start-tour">操作演示</button>
+    <button id="compact-window">会议小窗</button>
     <button id="choose-audio" class="primary" hidden>导入录音</button>
     <button id="stop-audio">停止处理</button>
+    <button id="edit-meeting-content">编辑会议内容</button>
     <button id="export-notes">导出记录</button>
   </header>
+  <div id="recording-quick-controls" hidden aria-label="录制控制">
+    <span id="recording-quick-status" role="status"></span>
+    <button id="recording-quick-pause">暂停录制</button><button id="recording-quick-resume">继续录制</button><button id="recording-quick-stop">结束并保存</button>
+  </div>
+  <p id="meeting-autosave-status" class="autosave-status" role="status" hidden></p>
+  <section class="live-workspace" aria-label="实时录制">
+    <div class="live-title"><span class="live-indicator" id="live-indicator"></span><div><h2>实时录制</h2><p>选定声音来源，即可跟随发言阅读和校对。</p></div><button id="toggle-session-setup" aria-expanded="true">收起录制设置</button></div>
+    <div id="session-setup">
+    <details id="meeting-guidance" open><summary>会议引导 <span>说明主题与术语，可随时更新</span></summary></details>
+    <div class="meeting-destination">
+      <label for="recording-topic">保存文件夹</label><select id="recording-topic"><option value="未分类">未分类</option></select>
+      <label for="meeting-name">会议名称</label><input id="meeting-name" placeholder="留空按录制来源命名" maxlength="60">
+      <button id="recording-new-folder">新建文件夹</button>
+    </div>
+    <div class="response-settings" aria-label="响应偏好">
+      <label for="response-preset">响应偏好<select id="response-preset"><option value="fast">快速跟随</option><option value="balanced" selected>均衡阅读</option><option value="careful">完整语境</option><option value="custom">自定等待</option></select></label>
+      <label for="response-budget">最长语段等待（秒）<input id="response-budget" type="number" min="2" max="45" step="1" value="12"></label>
+      <label for="rolling-summary">滚动小结<select id="rolling-summary"><option value="60">每 1 分钟</option><option value="120" selected>每 2 分钟</option><option value="180">每 3 分钟</option><option value="300">每 5 分钟</option><option value="0">关闭（仅最终总结）</option></select></label>
+      <p id="response-description" role="status">自然停顿后尽快确认；连续发言每12秒送交识别。模型处理另计。</p>
+    </div>
+    </div>
+    <div class="live-controls">
+      <label for="audio-source">监听来源</label>
+      <select id="audio-source"><option value="">正在读取软件列表…</option></select>
+      <button id="refresh-sources">刷新列表</button>
+      <button id="audio-permission" hidden>授予录制权限</button>
+      <button id="start-listening" class="primary" disabled>开始实时录制</button>
+      <button id="pause-listening" disabled>暂停</button>
+      <button id="stop-listening" disabled>结束并保存会议</button>
+    </div>
+    <div class="live-status-row"><strong id="live-state" role="status">尚未开始</strong><span id="live-elapsed">00:00</span><meter id="live-level" min="0" max="0.2" value="0" aria-label="实际声音输入电平"></meter><span id="live-detail">选择正在播放的软件后开始监听。</span></div>
+    <p id="analysis-backlog" role="status">暂无待分析内容</p>
+    <div class="intelligence-strip"><div><strong>语段理解</strong><p id="live-quality-status" role="status">读取复核设置…</p></div><button id="review-now">复核最近内容</button><button id="open-live-map">展开结构图</button></div>
+    <details id="auto-recheck-panel"><summary>录音自动复查 <span>读取队列…</span></summary><label><input type="checkbox" checked>自动复查疑似错词</label><button id="recover-rechecks">恢复未完成复查</button><p role="status"></p><div class="recheck-queue-list"></div></details>
+    <p id="live-error" role="alert" hidden></p>
+  </section>
+  <div id="meeting-save-status" role="status" hidden><progress id="meeting-save-progress" aria-label="会议保存与总结进度"></progress><span id="meeting-save-message"></span></div>
   <div class="recording-strip" aria-live="polite">
     <div><span class="recording-icon">音频</span><strong id="audio-name">等待导入录音</strong><span id="audio-status">选择课堂或会议录音，开始转写与过滤</span></div>
     <progress id="audio-progress" max="1" value="0" aria-label="已完成的音频处理进度"></progress>
@@ -31,14 +93,48 @@
       <button id="btn-file">开始处理文件</button>
     </div>
   </details>
+  <details class="audio-input" id="subtitle-input">
+    <summary>视频字幕导入（B 站 / YouTube 平台 AI 字幕）</summary>
+    <div class="input-controls">
+      <input type="url" id="subtitle-url" placeholder="粘贴视频链接，直接取平台 AI 字幕，无需转写">
+      <button id="btn-subtitle">导入字幕</button>
+    </div>
+    <p class="panel-description">B 站 AI 字幕需对应浏览器已登录；YouTube 可能需要代理（服务设置里配置）。字幕直接进入逐句分析与会议记录。</p>
+  </details>
   <p id="stream-warning" role="status" hidden></p>
 
+  <section id="compact-reader" hidden aria-label="会议小窗">
+    <div id="ink-fall" aria-hidden="true"></div>
+    <div class="compact-heading"><strong>声页</strong><span id="compact-status" role="status">尚未开始录制</span><button id="compact-pin" aria-pressed="true">置顶</button><button id="compact-return">展开</button></div>
+    <div class="compact-controls"><button id="compact-pause" disabled>暂停</button><button id="compact-resume" disabled>继续</button><button id="compact-stop" disabled>结束并保存</button><button id="compact-guide">修改引导</button><button id="compact-follow">跟随最新</button><button id="compact-danmaku">弹幕条模式</button><label class="ink-fall-control" title="调节背景墨瀑的清晰度">墨瀑<input type="range" data-ink-fall min="0" max="100" value="50" aria-label="背景墨瀑清晰度"></label></div>
+    <p id="compact-partial" role="status"></p>
+    <div id="compact-current"><span id="compact-label">等待发言</span><blockquote id="compact-text">开始录制后，当前句与理解会持续更新。</blockquote><p id="compact-meaning"></p><button id="compact-edit">校对这句</button></div>
+    <details id="compact-neighborhood" open><summary>前后文与当前小点</summary><p id="compact-topic">尚无话题</p><div id="compact-context"></div></details>
+    <details open id="compact-map-panel"><summary>整场内容结构</summary><div id="compact-map"></div></details>
+    <p id="compact-delay" role="status"></p>
+  </section>
+  <section id="danmaku-reader" hidden aria-label="透明弹幕条">
+    <div id="danmaku-feed" aria-label="逐句分析弹幕"></div>
+    <div id="danmaku-current">
+      <span id="danmaku-label" data-kind="pending">等待发言</span>
+      <span id="danmaku-text">开始录制后，每句分析会像弹幕一样从这里飘过。</span>
+      <span id="danmaku-partial" role="status"></span>
+    </div>
+    <div id="danmaku-controls">
+      <button id="danmaku-pause" disabled>暂停</button>
+      <button id="danmaku-resume" disabled>继续</button>
+      <button id="danmaku-click-through" aria-pressed="false">鼠标穿透</button>
+      <button id="danmaku-expand">展开完整窗</button>
+    </div>
+  </section>
+  <div class="live-reading-tabs" role="group" aria-label="实时阅读区域"><button id="show-live-transcript" aria-pressed="true">全文阅读</button><button id="show-live-inspector" aria-pressed="false">逐句理解</button></div>
   <main>
     <section class="left">
       <div class="panel-head">
         <h1>全文阅读</h1>
         <span class="document-count" id="document-count">等待原文</span>
         <span class="partial-hint" id="partial"></span>
+        <span class="reading-tabs"><button id="view-sentences" aria-pressed="true">逐句分析</button><button id="view-verbatim" aria-pressed="false">口播稿</button></span>
       </div>
       <div class="reading-controls">
         <label><input type="checkbox" id="only-actions"> 只看行动项</label>
@@ -65,12 +161,21 @@
         <blockquote id="current-sentence">当前发言会在这里显示。</blockquote>
         <div id="sentence-state" role="status">等待原文</div>
         <dl class="sentence-facts">
-          <div><dt>所属话题</dt><dd id="sentence-topic">—</dd></div>
-          <div><dt>信息密度</dt><dd id="sentence-density">—</dd></div>
-          <div><dt>任务判断</dt><dd id="sentence-action">—</dd></div>
+          <div><dt>相关性 · 当前判断</dt><dd id="sentence-topic">—</dd></div>
+          <div><dt>内容价值 · 模型评分</dt><dd id="sentence-density">—</dd></div>
+          <div><dt>明确待办</dt><dd id="sentence-action">—</dd></div>
+          <div><dt>存疑状态</dt><dd id="sentence-uncertainty">—</dd></div>
         </dl>
         <div class="density-track"><meter id="sentence-meter" min="0" max="10" value="0" aria-label="当前句子信息密度"></meter></div>
         <p id="sentence-reason">Laya 的逐句结果会与原文关联显示。</p>
+        <details class="analysis-evidence"><summary>查看实际输入与判断依据</summary><pre id="sentence-evidence"></pre></details>
+        <p id="sentence-context">等待场景版本</p>
+        <p id="sentence-timing">等待处理时间</p>
+        <button type="button" id="sentence-reanalyze">按当前目标重新判断这句</button>
+        <label for="sentence-correction">校对当前句（保留ASR原稿）</label>
+        <textarea id="sentence-correction" rows="3" placeholder="选择一句后可直接修改，录制继续进行"></textarea>
+        <button id="sentence-correction-save" disabled>保存校对并重新分析</button>
+        <p id="sentence-correction-status" role="status"></p>
         <button id="sentence-play" hidden>播放这一句</button><button id="sentence-live">跟随当前句</button>
       </section>
       <details class="card" id="pairing-panel" hidden>
@@ -93,10 +198,53 @@
         <div id="kept" class="scroll"><p class="empty-copy">处理后，保留的原句会在这里汇集。导出的记录包含完整转写。</p></div>
         <div id="summary" class="scroll summary" hidden><span class="dim">等待足够内容后生成…</span></div>
       </details>
-      <details class="card topic-card">
+      <details class="card" id="model-panel">
+        <summary>识别引擎与模型</summary>
+        <div class="engine-row">
+          <label for="asr-engine">识别引擎</label>
+          <select id="asr-engine"><option value="zipformer">中英文流式识别 · 逐句跟随</option><option value="qwen3">Qwen3-ASR · 本次背景与术语</option><option value="sensevoice">SenseVoice 中文</option><option value="whisper">Whisper</option></select>
+          <button id="apply-engine">切换</button>
+        </div>
+        <p class="panel-description" id="engine-hint">音频处理中不能切换引擎。</p>
+        <div id="model-list" class="model-list"></div>
+        <div class="engine-row">
+          <label for="quality-toggle">语段分类复核与词义校对</label>
+          <input type="checkbox" id="quality-toggle">
+          <button id="suggest-context">生成场景建议</button>
+        </div>
+        <p class="panel-description" id="quality-status">转写、Laya 分析和会议保存无需 API。在线校对、建议与自动总结可选择开启。</p>
+        <div id="quality-report" class="scroll small" hidden></div>
+        <div id="context-suggestion" class="context-suggestion" hidden></div>
+        <div class="engine-row">
+          <label for="api-key-input">DeepSeek 密钥</label>
+          <input type="password" id="api-key-input" placeholder="sk-…" autocomplete="off">
+          <button id="save-api-key">保存密钥</button>
+        </div>
+        <p class="panel-description" id="api-key-status">读取中…</p>
+      </details>
+      <details class="card topic-card" open>
         <summary>阅读场景与话题</summary>
         <label for="reading-profile">阅读场景</label>
         <select id="reading-profile"><option value="learning">课堂学习</option><option value="meeting">会议讨论</option></select>
+        <form id="context-form">
+          <label for="context-focus">本次内容与关注要点<input type="text" id="context-focus" placeholder="例如：数据库原理，关注函数依赖、定义与例题"></label>
+          <label for="context-terms">术语与纠正提示<input type="text" id="context-terms" placeholder="例如：部分函数依赖，X→Y，主属性"></label>
+          <button type="submit">立即应用引导</button>
+          <p id="context-status" role="status">开始录制或导入录音时自动采用本次内容。Qwen3-ASR在识别阶段使用当前背景和术语，录制中可更新；合计最多600字。</p>
+          <button type="button" id="context-reanalyze">按当前目标重新判断最近20句</button>
+        </form>
+        <details id="rule-panel">
+          <summary>本次判断规则 <span id="rule-count">0 条</span></summary>
+          <p>规则分别约束相关性、内容价值或待办判断。录制中可修改；历史内容使用“重新判断”应用。</p>
+          <div id="rule-list"></div>
+          <form id="rule-form">
+            <label>判断维度<select id="rule-dimension"><option value="topic">相关性</option><option value="density">内容价值</option><option value="action">明确待办</option></select></label>
+            <label>判断规则<textarea id="rule-text" maxlength="300" rows="2" required placeholder="例如：复习函数概念属于数据库课程的背景知识"></textarea></label>
+            <button type="submit" id="rule-save">添加规则</button>
+            <button type="button" id="rule-cancel" hidden>取消编辑</button>
+          </form>
+          <p id="rule-status" role="status"></p>
+        </details>
         <div id="current-topic" class="current-topic">—</div>
         <div id="topics" class="topics"></div>
         <form id="topic-form">
@@ -108,6 +256,87 @@
     </section>
   </main>
 
+  <section id="rolling-minutes" aria-label="过程小结"></section>
+  <section id="live-outline" aria-label="实时内容结构">
+    <div class="outline-heading"><div><h2>会议进行到哪里</h2><p id="live-outline-status">发言确认后，按实际逐句判断持续整理话题。点击节点查看原句。</p></div><button id="outline-expand" aria-expanded="true">收起结构</button></div>
+    <div id="live-outline-nodes"></div>
+  </section>
+
+  <section id="library-page" class="workspace-page" hidden aria-label="会议文件夹">
+    <section class="card" id="meetings-panel">
+      <h1>会议文件夹</h1>
+      <form id="topic-create-form">
+        <input type="text" id="new-topic-name" placeholder="主题或使用者名称" required>
+        <button type="submit">新建文件夹</button>
+      </form>
+      <p id="library-location"></p><button id="open-library-folder" hidden>在文件管理器中打开</button>
+      <div id="meetings-list" class="meetings-list"></div>
+      <div id="meeting-detail" class="meeting-detail" hidden></div>
+    </section>
+  </section>
+  <section id="structure-page" class="workspace-page" hidden aria-label="内容结构图"><div id="live-meeting-map"></div></section>
+  <section id="content-page" class="workspace-page" hidden aria-label="编辑会议内容"></section>
+  <section id="help-page" class="workspace-page" hidden aria-label="使用教程">
+    <div class="help-heading"><div><p class="help-kicker">声页使用手册</p><h1>让每场讨论留下清楚的记录</h1><button id="help-home">使用帮助</button><button id="help-components">组件与下载</button><button id="help-changes">功能更新</button></div>
+      <label for="help-search">查找功能<input id="help-search" type="search" placeholder="搜索录制、校对、文件夹…"></label><button id="help-tour">播放操作演示</button></div>
+    <p id="help-status" role="status">正在读取内嵌教程</p>
+    <div class="help-layout"><nav id="help-toc" aria-label="教程目录"></nav><article id="help-article"></article></div>
+  </section>
+  <section id="settings-page" class="workspace-page" hidden aria-label="服务设置">
+    <h1>服务设置</h1><p>本地录制、转写、Laya 分析与记录管理随时可用。</p>
+    <form id="online-services-form" class="service-settings">
+      <h2>语音识别与逐句理解</h2>
+      <p>分别选择声音转写和文字分类服务。在线识别发送所选来源的声音；在线分类发送原句、会议目标与前后文。本地处理无需密钥。</p>
+      <label>语音识别<select name="asr_provider"><option value="local">本地识别</option><option value="hybrid">本地识别＋云端复核</option><option value="fun-asr">自定义实时语音识别（WebSocket）</option><option value="groq">Groq · 兼容分段识别</option></select></label>
+      <section id="asr-hybrid-fields" hidden>
+        <label>复核服务<select name="asr_hybrid_provider"><option value="fun-asr">实时语音识别服务</option><option value="groq">Groq · 兼容分段识别</option></select></label>
+        <label>复核方式<select name="asr_hybrid_mode"><option value="verify">抽样复核，分歧时修订</option><option value="share">逐句对照，保留本地文字</option></select></label>
+        <p>本地即时显示原稿；抽样模式每十句及含数字的确认句发送对应音频。逐句对照模式发送所有确认句。人工修订优先保留，云端费用单独累计。</p>
+      </section>
+      <section id="fun-asr-fields" hidden>
+        <h3>自定义实时语音识别（WebSocket）</h3><p>声音连续发送并返回当前字幕与确认句。默认对接阿里百炼，也可指向任何同协议服务。<a href="https://help.aliyun.com/zh/model-studio/get-api-key" target="_blank" rel="noreferrer">开通与获取密钥</a></p>
+        <label>服务地址<input name="fun_asr_base_url" type="url" placeholder="留空用阿里百炼（按工作空间与地区拼接）"></label>
+        <label>识别模型<input name="fun_asr_model" maxlength="80" autocomplete="off" placeholder="如 fun-asr-realtime、qwen-audio-3.1-asr-flash-streaming"></label>
+        <label>地区<select name="region"><option value="cn-beijing">北京</option><option value="ap-southeast-1">新加坡</option></select></label>
+        <label>工作空间编号<input name="workspace_id" maxlength="80" autocomplete="off" placeholder="来自百炼控制台；使用自定义服务时可填项目编号"></label>
+        <label>语音识别密钥<input name="fun_asr_key" type="password" autocomplete="new-password" placeholder="留空保留已保存密钥"></label>
+        <button type="button" data-test-service="fun-asr">检查连接</button>
+      </section>
+      <section id="groq-fields" hidden>
+        <h3>Groq / OpenAI 兼容分段语音</h3><p>每个完整语段发送一次音频；等待受语段长度影响。<a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">获取密钥</a></p>
+        <label>音频模型<input name="groq_model" list="groq-model-options" value="whisper-large-v3-turbo">
+          <datalist id="groq-model-options"><option value="whisper-large-v3-turbo"></option><option value="whisper-large-v3"></option></datalist>
+        </label>
+        <label>兼容服务地址<input name="groq_base_url" type="url" placeholder="留空用 Groq 官方；可填 OpenAI 兼容网关（含 /v1）"></label>
+        <label>语音识别密钥<input name="groq_key" type="password" autocomplete="new-password" placeholder="留空保留已保存密钥"></label>
+        <button type="button" data-test-service="groq">检查Groq连接</button>
+      </section>
+      <label>文字分类<select name="decision_provider"><option value="laya">本地Laya</option><option value="hybrid">混合（Laya本地+大模型API兜底）</option></select></label>
+      <section id="hybrid-fields" hidden>
+        <h3>混合（Laya本地+大模型API兜底）</h3><p>Laya本地先判；置信度不足或推理超时的题目交给兜底大模型重判。兜底默认使用下方已保存的在线总结密钥（无需单独账号）；密钥留空时全部用Laya。要更换兜底服务，在config/default.yaml的hybrid段落配置。</p>
+      </section>
+      <label>语音请求超时（秒）<input name="timeout_s" type="number" min="5" max="120" value="30"></label>
+      <p>各服务使用独立密钥。连接检查只验证访问和响应，不代表识别准确率。使用费用由各服务计收。</p>
+      <button id="save-online-services" type="submit" class="primary">保存识别与分类设置</button><p id="online-services-status" role="status">正在读取已保存配置…</p>
+    </form>
+    <section class="service-settings">
+      <h2>在线校对与会议总结</h2>
+      <label for="service-url">服务地址</label><input id="service-url" type="url" value="https://api.deepseek.com">
+      <label for="service-model">模型</label><input id="service-model" value="DeepSeek 4.1-Flash" readonly>
+      <label for="service-timeout">请求超时（秒）</label><input id="service-timeout" type="number" min="5" max="120" value="60">
+      <label><input id="online-summary" type="checkbox"> 使用在线服务生成会议总结</label>
+      <label><input id="auto-structure" type="checkbox"> 结束会议后自动生成内容结构图</label>
+      <p>密钥留空保留已保存设置。在线内容只发送到所配置的服务。</p>
+      <button id="test-service">检查服务连接</button><p id="service-test-result" role="status"></p>
+    </section>
+    <section class="theme-picker" aria-label="外观主题">
+      <h2>外观主题</h2>
+      <p>主题文件放入软件的主题目录即可出现在这里，选择立即生效并记住。</p>
+      <div id="theme-cards" class="theme-cards"></div>
+      <p id="theme-status" role="status"></p>
+    </section>
+  </section>
+
   <footer>
     <label for="strength">过滤强度</label>
     <input type="range" id="strength" min="0" max="100" value="50">
@@ -117,6 +346,9 @@
     <span id="reduction" title="LLM 输入字符压缩比例">—</span>
   </footer>
 </div>
+<div id="tutorial-root"></div>
+<div id="theme-fx-root" aria-hidden="true"></div>
+<script src="/static/vendor/marked.js"></script>
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>

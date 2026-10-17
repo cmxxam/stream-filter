@@ -1,4 +1,5 @@
 import asyncio
+import os
 import socket
 
 import pytest
@@ -45,7 +46,10 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                     raise RuntimeError("来源查询服务启动失败")
                 await asyncio.sleep(0.01)
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(headless=True)
+            browser = await playwright.chromium.launch(
+                headless=True,
+                executable_path=os.environ.get("STREAM_FILTER_TEST_BROWSER_EXECUTABLE"),
+            )
             try:
                 page = await browser.new_page()
                 errors = []
@@ -73,6 +77,11 @@ async def test_browser_source_view_queries_actual_session_and_reports_missing_so
                 assert await page.get_by_role("button", name="暂停跟随", exact=True).is_visible()
                 assert await page.locator("#return-latest").is_hidden()
                 await page.set_viewport_size({"width": 1280, "height": 400})
+                # 两句话不足以超出矮视口容器；撑高占位验证滚动与跟随恢复的交互
+                await page.locator("#transcript").evaluate(
+                    "box => { const pad = document.createElement('div');"
+                    " pad.style.height = '600px'; box.appendChild(pad); }"
+                )
                 assert await page.locator("#transcript").evaluate(
                     "box => box.scrollHeight > box.clientHeight"
                 )

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>org.streamfilter.capture</string>
+  <key>CFBundleName</key><string>声页录制</string>
+  <key>NSAudioCaptureUsageDescription</key><string>仅录制你选定软件或浏览器播放的声音，用于实时会议转写。</string>
+  <key>NSMicrophoneUsageDescription</key><string>录制麦克风与外界声音，实时转写并保存会议。</string>
+</dict>
+</plist>

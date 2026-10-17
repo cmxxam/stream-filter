@@ -86,6 +86,13 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
         assert (await device.get("/pair")).status_code == 200
         assert (await device.get("/static/pair.js")).status_code == 200
         assert (await device.get("/api/pairing/addresses")).status_code == 403
+        for path in ("/api/audio/sources", "/api/audio/live"):
+            assert (await device.get(path)).status_code == 403
+        for path in ("/api/audio/live", "/api/audio/permission"):
+            assert (await device.post(path, json={"pid": 0})).status_code == 403
+        assert (await desktop.get("/api/audio/live")).json()["state"] == "idle"
+        for pid in (-1, "0", None):
+            assert (await desktop.post("/api/audio/live", json={"pid": pid})).status_code == 422
         forged = await device.get("/api/state", headers={"X-Forwarded-For": "127.0.0.1"})
         assert forged.status_code == 401
         with pytest.raises(InvalidStatus) as error:
@@ -146,7 +153,12 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
             ws_url + "?last_event_id=" + resumed_id,
             additional_headers={"Cookie": cookie.split(";", 1)[0]},
         ) as ws:
+            # 启动期初始广播（strength=50 等）与续传回放交错；读到本次设置的 70 为止
             resumed = json.loads(await ws.recv())
+            for _ in range(10):
+                if resumed.get("type") == "strength" and resumed.get("strength") == 70:
+                    break
+                resumed = json.loads(await ws.recv())
             assert resumed["type"] == "strength"
             assert resumed["strength"] == 70
 
@@ -163,11 +175,20 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
                 await ws.recv()
                 assert (await desktop.post("/api/pairing/revoke", json={})).status_code == 200
                 app.state.pipeline.bus.publish({"type": "strength", "strength": 71})
-                assert await anext(lines) == "id: "
-                event = json.loads((await anext(lines)).removeprefix("data: "))
+                # 系统事件（context_version 等）可能与撤销推送交错；读到 pairing_required 为止
+                event = {}
+                for _ in range(20):
+                    assert (await anext(lines)).startswith("id: ")
+                    event = json.loads((await anext(lines)).removeprefix("data: "))
+                    assert await anext(lines) == ""
+                    if event["type"] == "pairing_required":
+                        break
                 assert event["type"] == "pairing_required"
-                assert await anext(lines) == ""
+                # 关闭在下一次事件发送前检测：再发一条事件驱动失效检查；
+                # 撤销前的积压事件会先到达，循环读取直到连接关闭
+                app.state.pipeline.bus.publish({"type": "strength", "strength": 72})
                 with pytest.raises(ConnectionClosedError) as error:
-                    await ws.recv()
+                    while True:
+                        await ws.recv()
                 assert error.value.rcvd.code == 1008
         assert (await device.get("/api/state")).status_code == 401
