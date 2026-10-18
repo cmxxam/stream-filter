@@ -11,6 +11,7 @@ class KeptSegment:
     action_item: bool
     seq: int
     density: float
+    quality: dict | None = None
 
 
 class FastBuffer:
@@ -25,6 +26,12 @@ class FastBuffer:
 
     def lines(self) -> list[KeptSegment]:
         return list(self._lines)
+
+    def replace(self, seq: int, segment: KeptSegment | None) -> None:
+        lines = [line for line in self._lines if line.seq != seq]
+        if segment is not None:
+            lines.append(segment)
+        self._lines = deque(sorted(lines, key=lambda line: line.seq), maxlen=self.max_lines)
 
 
 class SlowBuffer:
@@ -55,6 +62,12 @@ class SlowBuffer:
         out, self._pending = self._pending, []
         self._last_flush = time.monotonic()
         return out
+
+    def replace(self, seq: int, segment: KeptSegment | None) -> None:
+        self._pending = [line for line in self._pending if line.seq != seq]
+        if segment is not None:
+            self._pending.append(segment)
+            self._pending.sort(key=lambda line: line.seq)
 
     @property
     def pending_count(self) -> int:

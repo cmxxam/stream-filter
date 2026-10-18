@@ -42,6 +42,8 @@ class QuestionOutcome:
 class DecisionResult:
     outcomes: dict[str, QuestionOutcome] = field(default_factory=dict)
     latency_ms: float = 0.0
+    prompt_usage: dict = field(default_factory=dict)
+    engine_notes: dict = field(default_factory=dict)
 
     def outcome(self, name: str) -> QuestionOutcome:
         return self.outcomes[name]

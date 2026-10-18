@@ -54,3 +54,16 @@ class SessionState:
             "action_items": len(self.action_items),
             "char_reduction": round(reduction, 4),
         }
+
+    def refresh(self) -> None:
+        self.total_chars = sum(len(record.text) for record in self.segments)
+        self.kept_chars = sum(
+            len(record.text)
+            for record in self.segments
+            if record.decision and record.decision.label != "filtered"
+        )
+        self.action_items = [
+            record.text
+            for record in self.segments
+            if record.decision and record.decision.action_item
+        ]

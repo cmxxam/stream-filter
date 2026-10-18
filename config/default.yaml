@@ -4,10 +4,20 @@ asr:
   model: small          # whisper 型号: tiny/base/small/medium
   language: zh
   backend: auto         # 由 WhisperLiveKit 按已安装依赖选择可用后端
-  init_prompt: "以下是一场软件开发组会的转写，术语包括：流式、分片器、语义、推理延迟、温度校准、微调、模型权重、摘要、行动项。"
+  init_prompt: ""
+  recognition_context: {focus: "", terms: [], version: 0}
+  qwen3_model_dir: models/asr/qwen3
+  zipformer_model_dir: models/asr/zipformer
+  qwen3_language: auto    # Qwen3自行辨认口播语言，中文与英文内容不强制指定为中文
   sample_rate: 16000
   chunk_ms: 100         # 送入 ASR 的音频分片长度
   file_realtime: false  # 文件模式下 false 表示按最快速度转写，不模拟实时
+  min_sentence_chars: 12  # 实时成句的最短字数：识别输出的顿号逗号不再把一句话切碎
+  live_backend: qwen3  # 本场背景参与解码；可在界面切换SenseVoice或Whisper
+  live_min_utterance_s: 6  # 自然停顿后确认，避免短发言等待20秒；录音和原始输出保留
+  live_max_utterance_s: 30  # 连续发言保留足够上下文，到达上限后处理下一语段
+  live_max_previews: 1     # 同一语段只做一次中间预览，确认时完整解码；积压时跳过预览
+  sensevoice_model_dir: models/asr/sensevoice  # 软件内"模型下载"或 scripts/download_models.py 获取
 
 segmenter:
   min_chars: 6          # 短于此长度的片段继续留在缓冲区
@@ -23,7 +33,26 @@ decision:
   config_path: models/fp16/rl_agent_config.json
   max_len: 1024         # 缺省用 rl_agent_config.json 里的值，此处可覆盖
   head_max_len: 256
-  batch_size: 8
+  batch_size: 1           # 本机真实短句比较中逐题更快，动态批处理需按设备测量后启用
+  intra_op_num_threads: 2  # 与流式识别并行时的平衡取值，核数更多或负载更低的设备可上调
+
+asr_hybrid:                 # 识别混合：本地流式为主路，云端按需复核，节约云端开销
+  mode: "off"               # off=纯本地；verify=按抽样送云端复核，分歧以云端为准；share=逐句对比只记录
+  provider: ""              # 复核用的云端服务：fun-asr 或 groq；留空跟随 asr.online_provider
+  sample_interval: 10       # 平均每 N 句复核一句；含数字或本场术语的句子不受抽样限制
+  sample_always: digits     # 除抽样外始终复核的句子：digits / terms / both / none
+  # 开启 verify/share 时建议把 asr.online_provider 设为 local，让云端只承担抽样复核；
+  # 复核密钥与对应在线识别服务共用（DASHSCOPE_ASR_API_KEY 或 GROQ_ASR_API_KEY）
+
+hybrid:                     # 决策混合模式：Laya 主判 + 兜底重判（decision_provider=hybrid 时生效）
+  rescuer: deepseek         # 兜底引擎：deepseek 复用在线总结的 DeepSeek 密钥；jev 需要单独的 JEV_API_KEY
+  rescue_bar: 0.5           # Laya 置信度低于该值的 choice/score 题目交给兜底引擎重判
+  laya_timeout_ms: 2500     # Laya 本轮总耗时超过该值时，本轮全部可外发题目交给兜底引擎
+
+speaker:                    # 句级说话人标注（CAM++，模型装好后自动启用）
+  enabled: true
+  model_path: models/asr/campplus/campplus.onnx
+  threshold: 0.6            # 余弦相似度达到该值认定为同一说话人
 
 filter:
   fast_buffer_lines: 200   # UI 转写流保留的行数
@@ -32,17 +61,40 @@ filter:
   history_tokens: 2400     # 送入 LLM 的历史正文字符预算
 
 llm:
-  provider: api            # api 走 OpenAI 兼容接口，ollama 走本地
+  provider: api            # api 走 OpenAI 兼容接口（当前用 DeepSeek），ollama 走本地
   api:
-    base_url_env: OPENAI_BASE_URL
-    api_key_env: OPENAI_API_KEY
-    model: gpt-4o-mini
+    base_url_env: DEEPSEEK_BASE_URL   # 缺省 https://api.deepseek.com，需要代理时用环境变量覆盖
+    api_key_env: DEEPSEEK_API_KEY     # 在此环境变量填入密钥；代码与配置不落字面量
+    model: deepseek-flash    # DeepSeek-V4.1-Flash；模型不存在时接口就地报错，不降级换模型
+    json_mode: true          # DeepSeek 官方 JSON 输出为 json_object，结构由本地 Pydantic 校验
     timeout_s: 60
   ollama:
     host: http://127.0.0.1:11434
     model: qwen2.5:7b
     timeout_s: 120
   summary_max_chars: 1200
+  full_summary_max_chars: 6000
+  full_summary_input_chars: 180000
+
+meeting_map:
+  enabled: true             # 有凭据时结束会议自动生成；过程可手动更新
+  batch_chars: 24000        # 按连续原稿字符数分批，避免几十个短句反复请求
+  full_input_chars: 180000  # 整场复核预算，超过时明确停止，不静默截断
+
+quality:                     # 完整语段分类复核与词义候选，独立于识别
+  enabled: true             # 已配置凭据时启用分段语义复核；无凭据仍可使用本地功能
+  auto_audio_recheck: true   # 词义候选自动排队读取本地录音，录制暂停或转写完成后执行
+  audio_candidate_review: true  # 已开启在线校对时，比较真实复识别候选及前后文；只建议，不自动覆盖原文
+  enhanced_audio_recheck: true  # 已安装1.7B权重时加入独立录音对照，实时识别仍使用轻量模型
+  interval_s: 45            # 未达到语段长度时的最长等待秒数
+  min_chars: 180            # 新语段达到此字符数时复核，包含前文与用户规则
+  batch_limit: 20           # 单次送入的最大新句数
+  max_calls: null           # 调用次数上限，null 不限；达到上限后暂停抽查并如实报告
+
+subtitle:                    # 平台字幕导入（yt-dlp）：B 站/YouTube 等视频直接取平台 AI 字幕，无需本地转写
+  cookies_browser: "chrome"  # B 站 AI 字幕需该浏览器已登录；留空禁用浏览器 cookie
+  cookies_file: ""           # 可选 Netscape cookies.txt 路径，优先于浏览器
+  proxy: ""                  # YouTube 等可能需要代理，如 http://127.0.0.1:7890
 
 session:
   topics:

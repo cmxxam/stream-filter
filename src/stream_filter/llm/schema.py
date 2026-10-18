@@ -2,7 +2,7 @@ import json
 from dataclasses import dataclass
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from stream_filter.filter.buffers import KeptSegment
 
@@ -17,6 +17,7 @@ class SummarySource(BaseModel):
     text: Text
     topic: Text
     action_item: bool
+    quality: dict | None = None
 
 
 class SummaryItem(BaseModel):
@@ -45,8 +46,12 @@ class SummaryDocument(BaseModel):
     actions: tuple[SummaryAction, ...]
 
     @model_validator(mode="after")
-    def nonempty_summary(self) -> "SummaryDocument":
-        if not self.items and not self.actions:
+    def nonempty_summary(self, info: ValidationInfo) -> "SummaryDocument":
+        if (
+            not self.items
+            and not self.actions
+            and not (info.context or {}).get("allow_empty_batch")
+        ):
             raise ValueError("纪要必须包含要点或行动项")
         return self
 
@@ -66,12 +71,14 @@ class SummaryResult:
     document: SummaryDocument
     covered: tuple[int, ...]
     summary: str
+    audit: dict | None = None
 
     def event_fields(self) -> dict:
         return {
             **self.document.model_dump(mode="json"),
             "covered": list(self.covered),
             "summary": self.summary,
+            "audit": self.audit,
         }
 
 
@@ -81,7 +88,13 @@ def prepare_summary_input(segments: list[KeptSegment], max_chars: int) -> Summar
     if not segments:
         raise ValueError("空片段列表，没有可摘要的内容")
     sources = tuple(
-        SummarySource(seq=seg.seq, text=seg.text, topic=seg.topic, action_item=seg.action_item)
+        SummarySource(
+            seq=seg.seq,
+            text=seg.text,
+            topic=seg.topic,
+            action_item=seg.action_item,
+            quality=seg.quality,
+        )
         for seg in segments
     )
     if len({source.seq for source in sources}) != len(sources):
@@ -91,7 +104,7 @@ def prepare_summary_input(segments: list[KeptSegment], max_chars: int) -> Summar
     for source in reversed(sources):
         candidate = (source, *selected)
         encoded = json.dumps(
-            {"sources": [entry.model_dump() for entry in candidate]},
+            {"sources": [entry.model_dump(exclude_none=True) for entry in candidate]},
             ensure_ascii=False,
             separators=(",", ":"),
         )
@@ -103,10 +116,14 @@ def prepare_summary_input(segments: list[KeptSegment], max_chars: int) -> Summar
     return SummaryInput(sources=selected, user_text=user_text)
 
 
-def parse_summary(raw: str, batch: SummaryInput, max_chars: int) -> SummaryResult:
+def parse_summary(
+    raw: str, batch: SummaryInput, max_chars: int, allow_empty_batch: bool = False
+) -> SummaryResult:
     if type(max_chars) is not int or max_chars < 1:
         raise ValueError("纪要字符上限必须是正整数")
-    document = SummaryDocument.model_validate_json(raw)
+    document = SummaryDocument.model_validate_json(
+        raw, context={"allow_empty_batch": allow_empty_batch}
+    )
     covered = set(batch.covered)
     for entry in (*document.items, *document.actions):
         if not set(entry.source_seqs) <= covered:

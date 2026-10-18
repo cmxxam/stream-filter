@@ -24,3 +24,6 @@ build/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.venv-funasr/
+fixtures/speaker/
+desktop-models-link
