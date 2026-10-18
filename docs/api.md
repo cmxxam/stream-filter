@@ -35,7 +35,7 @@
 
 分类hybrid先运行Laya，低置信或超过laya_timeout_ms的choice/score题目交给配置的API重判，默认DeepSeek。任务仅读取当前句，课堂noul保持本地。details.engine_notes记录rescued、rescuer_model、laya_latency_ms、rescuer_latency_ms、total_ms及rescuer_error/rescuer_skipped。缺少凭据仍可本地运行；成功兜底的decision.latency_ms包含两段耗时。
 
-GET /api/themes返回[{id,name,description}]，资源位于static/themes/及assets/。GET /api/models条目增加role（engine/auxiliary）与recommended，installed单独表示安装状态。GET /api/device-profile返回platform、machine、chip、memory_gb和recommendations；GET /api/data-roots返回实际meetings、recordings、models、subtitles目录。
+GET /api/themes返回[{id,name,description}]，资源位于static/themes/及assets/。GET /api/models条目增加role（engine/auxiliary）与recommended，installed单独表示安装状态；顶层download_directory为新模型实际下载目录。GET /api/device-profile返回platform、machine、chip、memory_gb和recommendations；GET /api/data-roots返回meetings、recordings、models、subtitles目录，其中models在Mac默认入口保持原用户模型容器目录语义，不追加models子目录；Windows显式模型目录与download_directory一致。已安装权重可来自其他搜索目录。
 
 ## 过程小结
 
@@ -306,7 +306,9 @@ learning 使用课程话题与学习任务问题；meeting 使用会议话题与
 | GET /api/settings | 无 | {provider, model, key_configured, key_hint, summary_ready, summary_error}；密钥永不回显完整值 |
 | POST /api/settings/key | JSON {"api_key": "sk-…"} | {summary_ready, quality_available}；写入 ~/.stream-filter.env 并热启用，无需重启 |
 
-model 取值 sensevoice / laya-fp16 / laya-int8。sensevoice 从公网 GitHub 发布包下载（约 229MB，校验 host 拒绝私网与环回地址），laya 两个变体从 Hugging Face 拉取；打包环境的下载目录为 `~/Documents/Stream Filter/Models`（包内资源只读）。同一时间只允许一个下载任务，进行中再次请求返回 409；模型已安装返回 409；失败保留 error 与原因，不留半成品。
+model 支持的编号以 GET /api/models 为准。sensevoice 从公网 GitHub 发布包下载（约 229MB，校验 host 拒绝私网与环回地址），laya 两个变体从 Hugging Face 拉取。未配置时保留原用户模型目录布局；Windows 开发入口默认下载到仓库 `models/`，可通过 `--models-dir` 或启动配置 `models_directory` 指定模型目录，目录下直接使用 `asr/`、`fp16/` 等子目录。网页显示实际下载位置，暂不提供目录选择接口。Windows入口下载前检查目录可写性，失败保留具体目录与原因，不更改权限或自动切换位置。同一时间只允许一个下载任务，进行中再次请求返回 409；模型已安装返回 409。
+
+Windows入口通过`platforms/windows/models.py`显式注入目录写入预检查和代理兼容：内置固定 HTTPS 模型链接的下载兼容 `198.18.0.0/16` fake-IP 解析，使用完整链接匹配并保留 TLS 校验；其他私网、环回和链路本地地址仍拒绝。Mac默认入口保持原有严格下载校验且不运行本项预检查；例外不适用于用户输入的服务或字幕地址。
 
 engine 切换在音频处理中返回 409；切 sensevoice 时模型未安装返回 409 并提示先下载。切换会重建识别器，不影响已保留的转写。
 

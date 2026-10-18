@@ -36,7 +36,7 @@ from stream_filter.asr.online import (
 )
 from stream_filter.asr.recheck import AudioRechecker, AudioRecheckError
 from stream_filter.asr.whisper_live import WhisperLiveSession
-from stream_filter.config import REPO_ROOT, data_root, load_config, save_user_env_value
+from stream_filter.config import REPO_ROOT, data_root, load_config, resolve, save_user_env_value
 from stream_filter.decision.cascade_router import ACTION_INSTRUCTIONS, LEARNING_ACTION_INSTRUCTIONS
 from stream_filter.decision.hybrid_engine import HybridCascadeRouter
 from stream_filter.decision.jev_engine import JevCascadeRouter, JevEngine
@@ -397,7 +397,12 @@ def user_writable_models_root() -> Path | None:
     return data_root("Models")
 
 
-def create_app(config: dict | None = None, *, enable_summary: bool = True) -> FastAPI:
+def create_app(
+    config: dict | None = None,
+    *,
+    enable_summary: bool = True,
+    model_store: ModelStore | None = None,
+) -> FastAPI:
     config = config or load_config()
     if os.environ.get("STREAM_FILTER_API_TIMEOUT"):
         try:
@@ -416,7 +421,18 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
             # 首次使用尚未配置密钥：服务照常启动，摘要不可用，界面引导填写后热启用
             summary_error = str(error)
     download_root = user_writable_models_root()
-    models = ModelStore([download_root, REPO_ROOT], download_root)
+    models_directory = config.get("models_directory")
+    models = (
+        model_store
+        if model_store is not None
+        else ModelStore(
+            [download_root, REPO_ROOT],
+            download_root,
+            models_directory=resolve(str(Path(models_directory).expanduser())).resolve()
+            if models_directory
+            else None,
+        )
+    )
     decision_root = models.target_for("laya-" + config["decision"].get("variant", "fp16"))
     for field, name in (
         ("model_path", "model.onnx"),
@@ -1645,7 +1661,12 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
             {**entry, "recommended": recommended.get(entry["id"], False)}
             for entry in models.catalog()
         ]
-        return {"models": entries, "progress": models.progress, "device": profile}
+        return {
+            "models": entries,
+            "progress": models.progress,
+            "device": profile,
+            "download_directory": str(models.models_directory),
+        }
 
     @app.get("/api/device-profile")
     async def device_profile():
@@ -1661,7 +1682,9 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
         return {
             "meetings": str(meetings_root),
             "recordings": str(Path(asr.config.get("recording_directory", data_root("Recordings")))),
-            "models": str(data_root("Models")),
+            "models": str(models.models_directory)
+            if model_store is not None or models_directory
+            else str(data_root("Models")),
             "subtitles": str(data_root("Subtitles")),
         }
 

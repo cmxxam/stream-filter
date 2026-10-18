@@ -522,17 +522,19 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     }
   }
 
-  // 辅助组件装好即生效、无处选择，与识别引擎分区展示；服务端未提供 role 时按 id 归类
-  const AUXILIARY_NOTES = {campplus: "逐句标注说话人，下载后在下一次录制启用"};
+  // 辅助组件不参与识别引擎切换；服务端未提供 role 时按 id 归类
+  const AUXILIARY_NOTES = {campplus: "逐句标注说话人，下载后重启服务启用"};
   const MODEL_ZONES = [
     {role: "engine", title: "识别与决策模型", hint: "桌面包已包含 Laya；首次使用请下载一种语音识别模型，并在上方切换处选用。"},
-    {role: "auxiliary", title: "辅助组件", hint: "下载即自动生效，无需选择。"},
+    {role: "auxiliary", title: "辅助组件", hint: "无需切换识别引擎，启用方式见组件说明。"},
   ];
 
   async function loadModels() {
     const response = await fetch("/api/models");
     if (!response.ok) return;
     const data = await response.json();
+    $("model-download-location").textContent = data.download_directory
+      ? `模型下载位置：${data.download_directory}` : "";
     modelList.replaceChildren();
     const groups = {engine: [], auxiliary: []};
     for (const item of data.models) {

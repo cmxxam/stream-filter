@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import socket
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -202,11 +203,17 @@ CATALOG = {
 }
 
 
-def assert_public_http_url(url: str, *, allow_loopback: bool = False) -> None:
+def assert_public_http_url(
+    url: str,
+    *,
+    allow_loopback: bool = False,
+    allow_address: Callable[[ipaddress.IPv4Address | ipaddress.IPv6Address], bool] | None = None,
+) -> None:
     """服务端对外请求前的统一校验：仅 http/https，且主机必须是公网地址。
 
     allow_loopback=True 时放行本机回环地址（本机 Ollama 等本地服务），
     其余私网、链路本地与保留地址仍然拒绝。
+    平台入口可显式注入额外地址策略；未注入时保持原有严格规则。
     """
     parsed = httpx.URL(url)
     if parsed.scheme not in ("http", "https"):
@@ -219,6 +226,8 @@ def assert_public_http_url(url: str, *, allow_loopback: bool = False) -> None:
     for info in infos:
         address = ipaddress.ip_address(info[4][0])
         if allow_loopback and address.is_loopback:
+            continue
+        if allow_address is not None and allow_address(address):
             continue
         if (
             address.is_private
@@ -236,11 +245,24 @@ class ModelStore:
 
     search_roots 依次查找已安装模型（打包环境包内只读资源在前、用户目录在后），
     下载一律写入 download_root（打包环境必须是包外可写目录）。
+    models_directory 可显式指定模型目录本身，其已安装模型优先于 search_roots。
     """
 
-    def __init__(self, search_roots: list[Path], download_root: Path):
+    def __init__(
+        self,
+        search_roots: list[Path],
+        download_root: Path,
+        *,
+        models_directory: Path | None = None,
+        url_validator: Callable[[str], None] | None = None,
+        download_preflight: Callable[[Path], None] | None = None,
+    ):
         self.search_roots = search_roots
         self.download_root = download_root
+        self.models_directory = models_directory or download_root / "models"
+        self._custom_directory = models_directory is not None
+        self._validate_url = url_validator or assert_public_http_url
+        self._download_preflight = download_preflight
         self.task: asyncio.Task | None = None
         self.progress: dict = {
             "model": None,
@@ -251,18 +273,29 @@ class ModelStore:
             "error": None,
         }
 
-    def target_for(self, model_id: str) -> Path:
+    def _download_target(self, model_id: str) -> Path:
+        relative = Path(CATALOG[model_id]["target"])
+        if self._custom_directory:
+            return self.models_directory / relative.relative_to("models")
+        return self.download_root / relative
+
+    def _candidates(self, model_id: str):
+        if self._custom_directory:
+            yield self._download_target(model_id)
         for root in self.search_roots:
-            target = root / CATALOG[model_id]["target"]
+            yield root / CATALOG[model_id]["target"]
+
+    def target_for(self, model_id: str) -> Path:
+        for target in self._candidates(model_id):
             if all((target / name).is_file() for name in CATALOG[model_id]["required_files"]):
                 return target
-        return self.download_root / CATALOG[model_id]["target"]
+        return self._download_target(model_id)
 
     def installed(self, model_id: str) -> bool:
         required = CATALOG[model_id]["required_files"]
         return any(
-            all((root / CATALOG[model_id]["target"] / name).is_file() for name in required)
-            for root in self.search_roots
+            all((target / name).is_file() for name in required)
+            for target in self._candidates(model_id)
         )
 
     def catalog(self) -> list[dict]:
@@ -282,7 +315,7 @@ class ModelStore:
         self.progress.update(fields)
 
     def _download_tar(self, entry: dict, target: Path):
-        assert_public_http_url(entry["url"])
+        self._validate_url(entry["url"])
         target.mkdir(parents=True, exist_ok=True)
         partial = target / "download.tar.bz2.part"
         try:
@@ -304,7 +337,7 @@ class ModelStore:
             partial.unlink(missing_ok=True)
 
     def _download_file(self, entry: dict, target: Path):
-        assert_public_http_url(entry["url"])
+        self._validate_url(entry["url"])
         # Path.name 只保留最后一段文件名，目录分量与 .. 在这里被剥掉
         safe_name = Path(entry["filename"]).name
         if safe_name in {"", ".", ".."}:
@@ -367,6 +400,8 @@ class ModelStore:
             )
 
     def _install(self, model_id: str):
+        if self._download_preflight is not None:
+            self._download_preflight(self.models_directory)
         entry = CATALOG[model_id]
         target = self.target_for(model_id)
         if entry["kind"] == "tar":
