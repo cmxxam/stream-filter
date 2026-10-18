@@ -1,4 +1,5 @@
 // 主界面：SSE 消费决策/摘要/状态事件，麦克风走 WebSocket 推 PCM
+import { textPrompt } from "./text-prompt.js";
 import { createSourceView } from "./summary-sources.js";
 import { createTranscriptView } from "./transcript-view.js";
 import { createFulltextView } from "./fulltext-view.js";
@@ -767,7 +768,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
   const expandedFolders = new Map();
 
   async function topicAction(topic, action) {
-    const password = prompt(action === "unlock" ? "输入文件夹密码：" : "设置文件夹密码（仅限制软件访问）：");
+    const password = await textPrompt(action === "unlock" ? "输入文件夹密码：" : "设置文件夹密码（仅限制软件访问）：", "", {secret: true});
     if (!password) return;
     const response = await fetch(`/api/meetings/topics/${encodeURIComponent(topic.name)}/${action}`, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password})
@@ -816,7 +817,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
       rename.textContent = "重命名文件夹";
       rename.disabled = topic.locked;
       rename.onclick = async () => {
-        const value = prompt("文件夹名称：", topic.name);
+        const value = await textPrompt("文件夹名称：", topic.name);
         if (!value || value === topic.name) return;
         const response = await fetch(`/api/meetings/topics/${encodeURIComponent(topic.name)}`, {
           method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: value})
@@ -896,7 +897,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
       const topicLock = document.createElement("button");
       topicLock.textContent = topic.locked ? "解锁主题" : "锁定主题";
       topicLock.addEventListener("click", async () => {
-        const password = prompt(topic.locked ? "请输入主题密码：" : "设置主题密码（限制软件内访问，磁盘文件仍可直接读取）：");
+        const password = await textPrompt(topic.locked ? "请输入主题密码：" : "设置主题密码（限制软件内访问，磁盘文件仍可直接读取）：", "", {secret: true});
         if (!password) return;
         const action = topic.locked ? "unlock" : "lock";
         const response = await fetch(`/api/meetings/topics/${encodeURIComponent(topic.name)}/${action}`, {
@@ -928,7 +929,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     if (response.status === 404) {
       const detail = (await response.json()).detail;
       if (detail.includes("密码")) {
-        const password = prompt("此会议已上锁，请输入密码：");
+        const password = await textPrompt("此会议已上锁，请输入密码：", "", {secret: true});
         if (!password) return;
         meetingPasswords[id] = password;
         return openMeeting(id, sourceId);
@@ -977,7 +978,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     const lockButton = document.createElement("button");
     lockButton.textContent = meeting.locked ? "解锁" : "上锁";
     lockButton.addEventListener("click", async () => {
-      const password = prompt(meeting.locked ? "输入密码解锁：" : "设置上锁密码：");
+      const password = await textPrompt(meeting.locked ? "输入密码解锁：" : "设置上锁密码：", "", {secret: true});
       if (!password) return;
       const action = meeting.locked ? "unlock" : "lock";
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/${action}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password})});
@@ -989,7 +990,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     const moveButton = document.createElement("button");
     moveButton.textContent = "移动主题";
     moveButton.addEventListener("click", async () => {
-      const topic = prompt("移动到主题（不存在会新建）：");
+      const topic = await textPrompt("移动到主题（不存在会新建）：");
       if (!topic) return;
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({topic, password: meetingPasswords[meeting.id] || ""})});
       if (!response.ok) { alert((await response.json()).detail); return; }
@@ -1010,7 +1011,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     const renameButton = document.createElement("button");
     renameButton.textContent = "重命名会议";
     renameButton.onclick = async () => {
-      const name = prompt("会议名称：", meeting.meta.name);
+      const name = await textPrompt("会议名称：", meeting.meta.name);
       if (!name || name === meeting.meta.name) return;
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}`, {
         method: "PATCH", headers: {"Content-Type": "application/json"},
@@ -1188,7 +1189,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     const addSentence = document.createElement("button");
     addSentence.textContent = "补充句子";
     addSentence.addEventListener("click", async () => {
-      const text = prompt("输入需要补充的内容：");
+      const text = await textPrompt("输入需要补充的内容：");
       if (!text?.trim()) return;
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/transcript`, {
         method: "PUT", headers: {"Content-Type": "application/json"},
@@ -1323,7 +1324,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
   loadMeetings();
   $("sidebar-new-folder").onclick = () => $("recording-new-folder").click();
   $("recording-new-folder").addEventListener("click", async () => {
-    const name = prompt("输入主题或使用者文件夹名称：");
+    const name = await textPrompt("输入主题或使用者文件夹名称：");
     if (!name?.trim()) return;
     const response = await fetch("/api/meetings/topics", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: name.trim()})});
     if (!response.ok) { audioStatus((await response.json()).detail); return; }

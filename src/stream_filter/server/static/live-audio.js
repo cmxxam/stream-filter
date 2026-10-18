@@ -19,18 +19,22 @@ export function createLiveAudio() {
   let runId = null;
   let currentState = "idle";
   let pausedMeeting = null;
+  let responseDirty = false;
   const responsePresets = {fast: 6, balanced: 12, careful: 30};
   function describeResponse() {
     const preset = $("response-preset").value;
     if (preset !== "custom") $("response-budget").value = responsePresets[preset];
     $("response-description").textContent = `连续发言最长积累${$("response-budget").value}秒后识别；自然停顿可提前确认。较短语段更快，较长语段保留更多上下文。模型处理另计。`;
   }
-  $("response-preset").onchange = describeResponse;
-  $("response-budget").oninput = () => { $("response-preset").value = "custom"; describeResponse(); };
+  $("response-preset").onchange = () => { responseDirty = true; describeResponse(); };
+  $("response-budget").oninput = () => { responseDirty = true; $("response-preset").value = "custom"; describeResponse(); };
+  $("rolling-summary").onchange = () => { responseDirty = true; };
   describeResponse();
   async function applyResponse() {
+    if (!responseDirty) return;
     if (!$("response-budget").reportValidity()) throw Error("语段等待必须为2至45秒");
     const policy = await request("/api/audio/response-policy", {preset: $("response-preset").value, max_wait_s: Number($("response-budget").value), rolling_summary_s: Number($("rolling-summary").value)});
+    responseDirty = false;
     const rolling = policy.rolling_summary_s
       ? `滚动小结每 ${policy.rolling_summary_s >= 60 ? policy.rolling_summary_s / 60 + " 分钟" : policy.rolling_summary_s + " 秒"}一次。`
       : "会中不滚动小结，结束后出完整总结。";
@@ -168,6 +172,13 @@ export function createLiveAudio() {
   });
   document.addEventListener("meeting-saved", () => { pausedMeeting = null; buttons(); });
   async function restore() {
+    const policy = await request("/api/audio/response-policy");
+    if (!responseDirty) {
+      $("response-preset").value = policy.preset;
+      $("response-budget").value = policy.max_wait_s;
+      $("rolling-summary").value = String(policy.rolling_summary_s);
+      describeResponse();
+    }
     await refresh();
     update(await request("/api/audio/live"));
   }
