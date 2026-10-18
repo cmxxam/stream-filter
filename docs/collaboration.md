@@ -43,5 +43,5 @@ python -m pytest tests/
 
 - 模型、测试音频不入库（.gitignore 已覆盖），用 `scripts/download_models.py` 与
   fixtures 文案重新生成
-- API 凭据只走环境变量（`OPENAI_API_KEY` / `OPENAI_BASE_URL`），代码、配置、
+- API 凭据通过服务配置指定的环境变量读取（如`DEEPSEEK_API_KEY`、`DASHSCOPE_ASR_API_KEY`），代码、配置、
   测试、文档里都不允许出现可用凭据字面量
