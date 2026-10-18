@@ -478,8 +478,11 @@ structure还包含requests（本次实际请求数）、reused_requests、origin
 | GET /api/audio/live | 无 | 当前监听状态 |
 | POST /api/audio/live | JSON {"pid": 123} | 202，已接受的启动状态；模型与采集后台初始化 |
 | POST /api/audio/live | JSON {"source": "microphone"} | 202，使用系统当前麦克风，首次使用由系统请求权限 |
+| POST /api/audio/live | JSON {"source": "system", "device_index": 18} | Windows WASAPI 输出混音；device_index 可省略，开始时解析默认输出；202 后等待 listening |
 
 source 默认为 application，可取 application 或 microphone。application 必须提供当前列表内的正整数 pid；省略或传入0返回422，不提供全局声音采集。microphone 使用系统当前输入设备，采集本人讲话与外界声音。可选 topic、name 指定保存文件夹与会议名称。按软件采集使用 Core Audio 进程音频，包含所选应用的音频子进程，不请求录屏权限，需要 macOS 14.2 或以上版本。参数无效422，软件已退出404，输入已占用409，捕获组件或权限不可用503。软件列表包含普通应用窗口进程，同一浏览器的多个标签页属于同一来源。麦克风与软件声音分别选择。
+
+上述 application/microphone 为 Mac 原有合同，Windows 新增 source=system，不复用 pid。Windows 的 GET /api/audio/sources 保留 supported、permission、applications（空数组），增加 capabilities={system:true,application:false,microphone:false} 与 outputs=[{index,name,is_default,sample_rate,channels,available}]，permission 为 not-required。Mac 原响应字段及语义不变。索引仅对当前设备列表有效；system 的 device_index 为可选非负严格整数，不能传应用 pid；其他来源不能传 device_index，非法组合返回422。找不到输出返回404，不支持的来源或没有唯一回环返回503。默认输出在请求时解析为具体设备，此次采集及自动恢复固定该设备，不随系统默认输出变化静默改选。采集的是所选设备上所有应用的播放，不提供 Windows 单应用隔离或原生麦克风。POST /api/audio/scope 使用同样设备字段切换；live_audio 状态额外返回 device_index/device_name，PCM 格式写入录音日志。Windows 声音统一转换为16kHz单声道PCM16，沿用逐句事件、暂停续录及会议归档。
 
 状态字段：state 为 idle/starting/listening/stopping/stopped/error；name 为软件名称或 null；seconds 为接收的实际 PCM 时长；level 为最近一块归一化 RMS；error 为错误文本或 null。开始后另有 pid、run_id、lag_seconds，run_id 为此次监听标识，lag_seconds 为已接收但尚未完成本轮识别的时长。事件流发送 type=live_audio 及相同字段，通常每秒更新；页面重连时以 GET 查询恢复当前状态。202 不表示已经开始采集，须等待 listening；停止成功须等待 stopped。
 

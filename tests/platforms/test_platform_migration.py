@@ -13,7 +13,7 @@ from stream_filter.platforms.base import CaptureError
 
 
 async def test_unsupported_platform_keeps_sources_contract(monkeypatch):
-    monkeypatch.setattr(factory, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(factory, "sys", SimpleNamespace(platform="linux"))
     assert await factory.audio_sources() == {
         "supported": False,
         "permission": "unavailable",

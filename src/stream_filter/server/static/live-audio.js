@@ -1,5 +1,12 @@
 import { applyRecognitionContext } from "./recognition-context.js";
 
+export function selectedAudioRequest(value) {
+  if (value === "microphone") return {source: "microphone"};
+  if (value === "system:default") return {source: "system"};
+  if (/^system:\d+$/.test(value)) return {source: "system", device_index: Number(value.slice(7))};
+  return {pid: Number(value)};
+}
+
 export function createLiveAudio() {
   const $ = id => document.getElementById(id);
   const source = $("audio-source");
@@ -8,6 +15,7 @@ export function createLiveAudio() {
   const stop = $("stop-listening");
   let active = false;
   let available = false;
+  let systemCapture = false;
   let runId = null;
   let currentState = "idle";
   let pausedMeeting = null;
@@ -70,18 +78,25 @@ export function createLiveAudio() {
     const previous = source.value;
     const result = await request("/api/audio/sources");
     available = result.supported;
+    systemCapture = result.capabilities?.system === true;
     $("audio-permission").hidden = true;
     source.replaceChildren();
     const placeholder = new Option(available ? "选择声音来源" : "当前系统不支持声音监听", "");
     source.add(placeholder);
     if (available) {
       for (const app of result.applications) source.add(new Option(app.name, String(app.pid)));
-      source.add(new Option("麦克风 · 自己讲话与外界声音", "microphone"));
+      if (systemCapture) {
+        const outputs = result.outputs.filter(item => item.available);
+        const defaultOutput = outputs.find(item => item.is_default);
+        if (defaultOutput) source.add(new Option(`默认输出 · ${defaultOutput.name}`, "system:default"));
+        for (const output of outputs) source.add(new Option(`输出设备 · ${output.name}`, `system:${output.index}`));
+      }
+      if (result.capabilities?.microphone !== false) source.add(new Option("麦克风 · 自己讲话与外界声音", "microphone"));
       if (previous && [...source.options].some(option => option.value === previous)) source.value = previous;
       else source.value = "";
       $("live-error").hidden = true;
     } else {
-      failure("当前系统不支持按软件采集声音。");
+      failure(result.error || "当前系统不支持声音采集。");
     }
     buttons();
   }
@@ -93,11 +108,11 @@ export function createLiveAudio() {
     $("live-elapsed").textContent = Math.floor(event.seconds / 60).toString().padStart(2, "0") + ":" + Math.floor(event.seconds % 60).toString().padStart(2, "0");
     $("live-level").value = event.level;
     $("live-detail").textContent = event.state === "listening" ?
-      event.name + (event.level > 0.001 ? " · 正在接收声音" : " · 未检测到明显声音，请在所选软件播放") + (event.lag_seconds ? " · 待识别 " + event.lag_seconds + " 秒" : "") :
+      event.name + (event.level > 0.001 ? " · 正在接收声音" : systemCapture ? " · 未检测到明显声音，请向所选输出设备播放" : " · 未检测到明显声音，请在所选软件播放") + (event.lag_seconds ? " · 待识别 " + event.lag_seconds + " 秒" : "") :
       event.state === "reconnecting" ? "正在自动开始下一轮声音连接，已保存的音频继续识别。" :
       event.state === "switching" ? "正在切换所选来源，全文继续保留。" :
       event.state === "stopping" ? "采集已停止，正在处理已保存音频与逐句分析，请保持窗口打开。" :
-      event.state === "stopped" ? "采集已停止，保存结果见上方提示；暂停后可继续同一场会议。" : "选择正在播放的软件或浏览器后开始监听。";
+      event.state === "stopped" ? "采集已停止，保存结果见上方提示；暂停后可继续同一场会议。" : systemCapture ? "选择默认或指定输出设备；将采集该设备上所有应用的播放声音。" : "选择正在播放的软件或浏览器后开始监听。";
     $("reading-profile").disabled = active;
     document.querySelector(".recording-strip").hidden = active;
     const visibleError = event.error || (event.verify_error ? "云端识别复核失败：" + event.verify_error : "");
@@ -123,11 +138,11 @@ export function createLiveAudio() {
     $("live-error").hidden = true;
     start.disabled = true;
     try {
-      if (!source.value) { failure("请先选择具体软件、浏览器或麦克风"); return; }
+      if (!source.value) { failure(systemCapture ? "请先选择输出设备" : "请先选择具体软件、浏览器或麦克风"); return; }
       await applyRecognitionContext();
       if (!active) await applyResponse();
       const destination = {topic: $("recording-topic").value, name: $("meeting-name").value.trim()};
-      update(await request(active ? "/api/audio/scope" : "/api/audio/live", {...destination, ...(source.value === "microphone" ? {source: "microphone"} : {pid: Number(source.value)})}));
+      update(await request(active ? "/api/audio/scope" : "/api/audio/live", {...destination, ...selectedAudioRequest(source.value)}));
     } finally {
       buttons();
     }

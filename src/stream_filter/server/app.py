@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnec
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
@@ -56,7 +56,12 @@ from stream_filter.llm.terminology import (
 )
 from stream_filter.pipeline import FilterPipeline
 from stream_filter.platforms.base import CaptureError
-from stream_filter.platforms.factory import audio_applications, request_audio_permission
+from stream_filter.platforms.factory import (
+    audio_applications,
+    request_audio_permission,
+    system_output,
+    validate_audio_source,
+)
 from stream_filter.platforms.factory import audio_sources as platform_audio_sources
 from stream_filter.server.archived_recheck import ArchivedAudioRechecker
 from stream_filter.server.auth import PairingMiddleware, connection_authorized
@@ -93,9 +98,18 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 class LiveStart(BaseModel):
     pid: int = Field(default=0, ge=0, strict=True)
-    source: Literal["application", "microphone"] = "application"
+    source: Literal["application", "microphone", "system"] = "application"
+    device_index: int | None = Field(default=None, ge=0, strict=True)
     topic: str | None = Field(default=None, max_length=60)
     name: str = Field(default="", max_length=60)
+
+    @model_validator(mode="after")
+    def validate_device_selection(self):
+        if self.source != "system" and self.device_index is not None:
+            raise ValueError("device_index 仅用于 system 输出设备采集")
+        if self.source == "system" and self.pid != 0:
+            raise ValueError("system 使用 device_index，不使用应用 pid")
+        return self
 
 
 class SessionContext(BaseModel):
@@ -2192,6 +2206,7 @@ def create_app(
     @app.post("/api/audio/live", status_code=202)
     async def start_live(body: LiveStart):
         nonlocal active_meeting
+        validate_audio_source(body.source)
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
             raise HTTPException(status_code=409, detail="请先在模型管理下载 Laya 决策模型")
         try:
@@ -2214,6 +2229,14 @@ def create_app(
             if selected is None:
                 raise HTTPException(status_code=404, detail="所选软件已退出，请刷新软件列表")
             name = selected["name"]
+        capture_options = {}
+        if body.source == "system":
+            try:
+                output = await system_output(body.device_index)
+            except ValueError as error:
+                raise HTTPException(status_code=404, detail=str(error)) from error
+            name = output["name"]
+            capture_options = {"device_index": output["index"], "device_name": name}
         if file_tasks or audio_lock.locked():
             raise HTTPException(status_code=409, detail="已有音频正在处理，请先停止")
         resuming = (
@@ -2242,7 +2265,11 @@ def create_app(
             )
         try:
             await live.start(
-                body.pid, name, body.source, offset=active_meeting.get("recorded_seconds", 0)
+                body.pid,
+                name,
+                body.source,
+                offset=active_meeting.get("recorded_seconds", 0),
+                **capture_options,
             )
         except Exception:
             if not resuming:
@@ -2269,6 +2296,7 @@ def create_app(
 
     @app.post("/api/audio/scope", status_code=202)
     async def switch_scope(body: LiveStart):
+        validate_audio_source(body.source)
         if body.source == "application" and body.pid == 0:
             raise HTTPException(status_code=422, detail="请先选择具体软件或浏览器")
         if live.status["state"] not in {"starting", "listening", "reconnecting", "switching"}:
@@ -2280,7 +2308,15 @@ def create_app(
             if selected is None:
                 raise HTTPException(status_code=404, detail="所选软件已退出，请刷新软件列表")
             name = selected["name"]
-        live.switch(body.pid, name, body.source)
+        capture_options = {}
+        if body.source == "system":
+            try:
+                output = await system_output(body.device_index)
+            except ValueError as error:
+                raise HTTPException(status_code=404, detail=str(error)) from error
+            name = output["name"]
+            capture_options = {"device_index": output["index"], "device_name": name}
+        live.switch(body.pid, name, body.source, **capture_options)
         return live.status
 
     def _focus_topics(focus: str, explicit: list[dict] | None = None) -> dict[str, str]:

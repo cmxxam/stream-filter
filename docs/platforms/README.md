@@ -4,7 +4,7 @@
 
 | 内容 | 公共入口 | macOS | Windows |
 |---|---|---|---|
-| 系统声音 | `platforms/base.py`、`factory.py` | `platforms/macos/audio.py`，应用或麦克风 | WASAPI 待接入，当前返回不支持 |
+| 系统声音 | `platforms/base.py`、`factory.py` | `platforms/macos/audio.py`，应用或麦克风 | `platforms/windows/audio.py`，默认或指定 WASAPI 输出混音 |
 | Apple 识别 | 公共 ASR 按选定后端调用 | `platforms/macos/whisper.py`、`qwen3.py` | 不加载原生 MLX |
 | 网页原生消息 | `server/static/platforms/bridge.js` | `macos/bridge.js`，保持现有消息名与负载 | 普通浏览器回退，原生壳待开发 |
 | 原生桌面与构建 | 公共 `scripts/desktop_runtime.py` | `desktop/macos/`、`scripts/macos/` | 原生壳/打包待开发 |

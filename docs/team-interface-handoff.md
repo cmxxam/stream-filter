@@ -45,7 +45,9 @@ B 修改 `platforms/windows/audio.py` 及 Windows 测试；手机新增页面与
 | SSE / WebSocket 事件 | 配对、续传、transcript、decision、summary、保存进度及编号关系见api.md | B 消费端未验收 |
 | 录音与全文 | 桌面基准已有 `/api/transcript`、媒体回听、原文导出、场景切换 | 不代表 Windows 包或手机端已经包含这些接口 |
 | 手机连接 | 通用服务具有配对通道；当前桌面包仅监听环回地址和动态端口 | 尚未开放桌面包的局域网访问，不能据此认定手机已能连接 |
-| 直播输入控制 | 浏览器音频通过 `/ws/audio`；文件通过 `/api/file`；软件列表、权限与持续监听使用 `/api/audio/sources`、`/api/audio/permission`、`/api/audio/live` 和 `/api/audio/stop` | 新接口目前仅支持 macOS 和本机操作，Windows 接入须明确能力与错误行为；字段见 `api.md` |
+| 直播输入控制 | 浏览器音频通过 `/ws/audio`；文件通过 `/api/file`；来源、权限与持续监听使用 `/api/audio/sources`、`/api/audio/permission`、`/api/audio/live` 和 `/api/audio/stop` | Mac 支持应用/麦克风；Windows 支持 WASAPI 输出混音；来源选择与录制仅本机操作，字段见 `api.md` |
+
+Windows WASAPI 接入：sources 返回 capabilities 与 outputs，只有 system 输出混音可用；start/scope 采用 `{source:"system",device_index?:非负整数}`，不把设备索引塞入应用 pid。省略索引在请求时固定默认输出，重连不静默换设备；页面显示默认或指定输出。Mac application/microphone 原合同和响应不变。双方字段定义以 `api.md` 为准，Mac 实机回归与 ASR/M1 质量验收仍需独立完成。
 | 用户倾向 | `/api/context`支持录制前/录制中引导；规则可增删改，场景入队冻结，历史可按当前版本重判；原句可修订并重新交给Laya与总结输入 | SenseVoice不支持提示词；规则和修订不能保证恢复音频真值，在线总结内容质量未通过 |
 | 摘要 | API/Ollama适配、DeepSeek JSON模式与来源校验已有，整场分批总结后台生成 | 真实服务曾输出错误；分批结果缺少整场综合整理，不能认定内容质量通过 |
 
