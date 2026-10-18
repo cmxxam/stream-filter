@@ -7,12 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from build_capture import build_capture
 from huggingface_hub import snapshot_download
 
-from build_audio_capture import build_capture
-
-ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / "build/desktop"
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "build/macos/desktop"
 
 
 def main():
@@ -24,9 +23,9 @@ def main():
         help="额外捆绑识别与录音对照模型（默认不捆绑，运行后由软件内模型管理下载）",
     )
     args = parser.parse_args()
-    capture = build_capture()
     if sys.platform != "darwin":
         raise RuntimeError("macOS 应用构建需要 macOS")
+    capture = build_capture()
     BUILD.mkdir(parents=True, exist_ok=True)
     command = [
         sys.executable,

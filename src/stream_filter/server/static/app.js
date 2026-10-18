@@ -18,6 +18,7 @@ import { createTutorialOverlay, tutorialDone } from "./tutorial-overlay.js";
 import { createThemePicker, initThemeLink } from "./theme-switcher.js";
 import { initThemeFx } from "./theme-fx.js";
 import { createOnlineServices } from "./online-services.js";
+import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const helpView = createHelpView();
@@ -183,8 +184,8 @@ import { createOnlineServices } from "./online-services.js";
   function timeLabel(seconds) {
     return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
   }
-  $("choose-audio").hidden = !window.webkit?.messageHandlers?.openAudio;
-  $("choose-audio").addEventListener("click", () => window.webkit.messageHandlers.openAudio.postMessage({}));
+  $("choose-audio").hidden = !hasNativeCapability("openAudio");
+  $("choose-audio").addEventListener("click", () => postNativeMessage("openAudio", {}));
   $("export-notes").addEventListener("click", async () => {
     if (hasContentDrafts() && !confirm("有尚未保存的草稿。导出当前已保存内容吗？")) return;
     const current = document.body.dataset.page === "content" ? contentWorkspace.current() :
@@ -193,9 +194,7 @@ import { createOnlineServices } from "./online-services.js";
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: current.password})}) : await fetch("/api/export");
     if (!response.ok) { alert((await response.json()).detail || "导出失败"); return; }
     const markdown = await response.text(), filename = (current?.name || "声页会议记录") + ".md";
-    if (window.webkit?.messageHandlers?.exportNotes) {
-      window.webkit.messageHandlers.exportNotes.postMessage({markdown, filename});
-    } else {
+    if (!postNativeMessage("exportNotes", {markdown, filename})) {
       const url = URL.createObjectURL(new Blob([markdown], {type: "text/markdown;charset=utf-8"}));
       const link = document.createElement("a");
       link.href = url;
@@ -870,8 +869,8 @@ import { createOnlineServices } from "./online-services.js";
     const data = await response.json();
     renderFolderTree(data.topics);
     $("library-location").textContent = "保存位置：" + data.root;
-    $("open-library-folder").hidden = !window.webkit?.messageHandlers?.openFolder;
-    $("open-library-folder").onclick = () => window.webkit.messageHandlers.openFolder.postMessage({path: data.root});
+    $("open-library-folder").hidden = !hasNativeCapability("openFolder");
+    $("open-library-folder").onclick = () => postNativeMessage("openFolder", {path: data.root});
     const selected = $("recording-topic").value;
     $("recording-topic").replaceChildren();
     const names = new Set(["未分类", ...data.topics.filter(topic => !topic.locked).map(topic => topic.name)]);

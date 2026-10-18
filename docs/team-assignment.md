@@ -20,8 +20,8 @@
 
 | 负责人 | 修改范围 |
 |---|---|
-| B | `asr/platform/windows.py`、`server/static/mobile/` 手机独立资源、对应测试 |
-| A | `llm/`、`state/`、存储与账号模块、平台抽象、macOS/Linux 捕获、桌面页面与公共样式、评测与材料 |
+| B | `platforms/windows/audio.py`、`server/static/mobile/` 手机独立资源、对应测试 |
+| A | `llm/`、`state/`、存储与账号模块、公共平台入口、`platforms/macos/`、macOS/Linux 捕获、桌面页面与公共样式、评测与材料 |
 | A 统一修改 | `pipeline.py`、`server/app.py`、`server/auth.py`、配置、依赖声明、`docs/api.md` |
 
 B 提供音频启动/停止、路由、依赖与配置的接入说明，A 修改共享文件。B 对公共页面、配对组件和公共样式的需求由 A 统一接入，双方不同时修改同一文件。
@@ -32,8 +32,7 @@ B 提供音频启动/停止、路由、依赖与配置的接入说明，A 修改
 
 - 使用支持 WASAPI loopback 的音频库，查询真实输出设备，支持默认与指定输出。
 - 将实际格式转换为 16 kHz、单声道、PCM16 little-endian。
-- 沿用 `AsrSource`：`chunks_async()` 输出 PCM bytes，`close()` 释放资源。
-  需要异步停止扩展时提供接口说明，由 A 同步平台抽象。
+- 实现 `platforms/base.py` 的 `AudioSource`：`start()`、`chunks()` 异步迭代、`request_stop()` 与异步 `close()`；输出 PCM bytes。公共选择入口见 `platforms/factory.py`，Windows 实现仍待接入。
 - 提供有界传输、启动、停止与设备错误信息；停止后释放设备和线程。
 - 交付库名、版本、设备参数、Windows 安装说明及服务接入说明。
 
@@ -148,6 +147,6 @@ A 完成集成复测，通过后更新任务状态与交付记录。
 
 “你负责 T011 Windows WASAPI 系统声音捕获，以及 T004 手机界面与 PWA。
 先完成捕获，再完成手机界面。我负责 macOS 捕获、摘要、数据服务、账号和整体集成。
-你修改 asr/platform/windows.py、server/static/mobile/ 及对应测试；共享服务文件、公共页面与样式、配置和依赖
+你修改 platforms/windows/audio.py、server/static/mobile/ 及对应测试；共享服务文件、公共页面与样式、配置和依赖
 由我统一修改，请提供接入说明。详细任务书见 docs/team-assignment.md，接口见 docs/api.md。
 使用统一代码基准与独立分支，交付代码、真实采集和手机测试记录、退出状态及未验证项。”

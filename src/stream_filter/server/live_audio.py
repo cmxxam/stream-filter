@@ -11,9 +11,10 @@ from stream_filter.asr.engine import AsrEvent
 from stream_filter.asr.hybrid_verify import texts_agree
 from stream_filter.asr.online import FunAsrStream, GroqTranscriber
 from stream_filter.asr.streaming import create_recognizer
-from stream_filter.asr.system_audio import CaptureInterrupted, SystemAudioSource
 from stream_filter.config import data_root
 from stream_filter.llm.terminology import effective_recognition_context
+from stream_filter.platforms.base import CaptureInterrupted
+from stream_filter.platforms.factory import create_audio_source
 
 
 class LiveAudioSession:
@@ -338,7 +339,7 @@ class LiveAudioSession:
             while not self.stop_requested:
                 selection = self.selection
                 pid, name, source = selection
-                self.source = SystemAudioSource(pid, microphone=source == "microphone")
+                self.source = create_audio_source(pid, microphone=source == "microphone")
                 opened = time.monotonic()
                 self.publish(capture_round=self.status["capture_round"] + 1)
                 try:

@@ -1,5 +1,6 @@
 import { createMeetingMap } from "./meeting-map.js";
 import { createRollingMinutes } from "./rolling-minutes.js";
+import { postNativeMessage } from "./platforms/bridge.js";
 
 export function createLiveWorkspace({navigate, locate}) {
   const $ = id => document.getElementById(id);
@@ -54,11 +55,11 @@ export function createLiveWorkspace({navigate, locate}) {
     return element;
   };
   function postWindow() {
-    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+    postNativeMessage("meetingWindow",
       {compact, pinned, danmaku, clickThrough});
   }
   function resizeWindow(width, height, corner) {
-    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+    postNativeMessage("meetingWindow",
       {compact, pinned, danmaku, clickThrough, size: {width, height}, corner});
   }
   const reader = $("compact-reader");
@@ -88,7 +89,7 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   let windowDrag = null;
   function moveWindow(phase, x = 0, y = 0) {
-    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+    postNativeMessage("meetingWindow",
       {compact, pinned, danmaku, clickThrough, move: {phase, x, y}});
   }
   function overText(event) {

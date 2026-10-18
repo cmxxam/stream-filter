@@ -5,8 +5,7 @@ import time
 
 import numpy as np
 from faster_whisper import WhisperModel
-from huggingface_hub import snapshot_download
-from whisperlivekit.local_agreement.backends import FasterWhisperASR, MLXWhisper
+from whisperlivekit.local_agreement.backends import FasterWhisperASR
 from whisperlivekit.local_agreement.online_asr import OnlineASRProcessor
 from whisperlivekit.silero_vad_iterator import FixedVADIterator, OnnxWrapper, load_onnx_session
 from whisperlivekit.timed_objects import FrontData, Segment
@@ -54,43 +53,19 @@ class CpuWhisperASR(FasterWhisperASR):
         return list(segments)
 
 
-class AppleWhisperASR(MLXWhisper):
-    domain_prompt = ""
-
-    def load_model(self, model_size=None, cache_dir=None, model_dir=None):
-        import mlx.core as mx
-
-        mx.set_cache_limit(64 * 1024 * 1024)
-        return super().load_model(model_size, cache_dir, model_dir)
-
-    def transcribe(self, audio, init_prompt=""):
-        result = self.model(
-            audio,
-            language=self.original_language,
-            initial_prompt=" ".join(filter(None, (self.domain_prompt, init_prompt))),
-            word_timestamps=True,
-            condition_on_previous_text=False,
-            temperature=0.0,
-            hallucination_silence_threshold=1.0,
-            path_or_hf_repo=self.model_size_or_path,
-        )
-        return result["segments"]
-
-
 class StreamingRecognizer:
     def __init__(self, config):
         apple = sys.platform == "darwin" and platform.machine() == "arm64"
-        backend = AppleWhisperASR if apple else CpuWhisperASR
+        backend = CpuWhisperASR
         model_dir = config.get("model_dir")
         if config.get("live_backend") == "sensevoice":
             backend = SenseVoiceASR
             model_dir = str(resolve(config["sensevoice_model_dir"]))
         elif apple:
-            model_dir = config.get("mlx_model_dir") or snapshot_download(
-                "mlx-community/whisper-small-mlx",
-                local_files_only=True,
-                allow_patterns=["config.json", "weights.safetensors", "weights.npz"],
-            )
+            from stream_filter.platforms.macos.whisper import AppleWhisperASR, model_directory
+
+            backend = AppleWhisperASR
+            model_dir = model_directory(config)
         self.backend = backend(
             lan=config.get("language", "zh"),
             model_size=config.get("model", "small"),

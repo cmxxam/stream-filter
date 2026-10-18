@@ -9,7 +9,7 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 - 识别新增hybrid及独立asr_hybrid_provider/asr_hybrid_mode；复核错误读取live_audio.verify_error，复核用量读取verify_billed_seconds。
 - 原句按(session_id,source_id)更新，recognition.asr_verify和asr_hybrid_compare表示同一句的云端对照，不新增口播句；人工revised优先。
 - 分类新增hybrid；details.engine_notes说明实际模型、耗时及错误，失败不显示成云端已复核。
-- 小窗需保留文字选择期间的内容，并在取消选择后刷新；移动与四角缩放相互独立。macOS的meetingWindow消息、位移方向和尺寸限制见[桌面应用](desktop-app.md)，Windows窗口按同等交互接入。
+- 小窗需保留文字选择期间的内容，并在取消选择后刷新；移动与四角缩放相互独立。macOS的meetingWindow消息、位移方向和尺寸限制见[桌面应用](platforms/macos/desktop-app.md)，Windows窗口按同等交互接入。
 - transcript/current_sentence保留可选speaker；编号仅表示本场说话人。模型列表分别读取role、installed和recommended。
 - 桌面包包含启动必需Laya；可选ASR模型通过软件内下载，手机不下载本地模型。桌面仍监听127.0.0.1动态端口，手机联调使用配对的通用局域网服务。
 - Windows和手机由B交付，当前未验收。B需提供基准提交、系统/设备版本、真实PCM、重连、撤销和尾句记录；A维护公共服务、接口、配置和依赖。
@@ -34,13 +34,13 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 
 A 修改 `pipeline.py`、`server/app.py`、`server/auth.py`、`asr/engine.py`、配置、依赖声明与 `docs/api.md`。A 维护桌面 `index.html`、`app.js`、`fulltext-view.js` 和公共样式。
 
-B 修改 `asr/platform/windows.py` 及 Windows 测试；手机新增页面与资源放 `server/static/mobile/`，独立维护手机测试。已有公共页面、配对组件与公共样式的修改先提供需求，由 A 统一接入，双方不同时修改同一文件。
+B 修改 `platforms/windows/audio.py` 及 Windows 测试；手机新增页面与资源放 `server/static/mobile/`，独立维护手机测试。已有公共页面、配对组件与公共样式的修改先提供需求，由 A 统一接入，双方不同时修改同一文件。
 
 ## 已有合同与缺口
 
 | 接口 | 当前事实 | 尚缺 |
 |---|---|---|
-| `AsrSource` | 抽象接口仍写chunks_async与同步close；当前macOS实际使用SystemAudioSource.chunks异步迭代、异步close和request_stop，格式为16kHz单声道PCM16 little-endian | 公共适配器和Windows实际实现尚未统一，不能按抽象类名字宣称兼容 |
+| 系统音频源 | `platforms/base.py` 定义 `AudioSource`，`platforms/factory.py` 选择平台；Mac 实现在 `platforms/macos/audio.py`，沿用 start/chunks/request_stop/async close 和 16kHz 单声道 PCM16 little-endian | Windows 源尚未接入；结构迁移不等于平台实际验收 |
 | macOS采集 | Core Audio指定应用进程或硬件麦克风；不提供全系统声音选项；同一浏览器多个标签页属于一个应用来源 | 软件隔离、即时性、人工准确率与长时间会议仍待验收；Windows模块仍须独立交付 |
 | SSE / WebSocket 事件 | 配对、续传、transcript、decision、summary、保存进度及编号关系见api.md | B 消费端未验收 |
 | 录音与全文 | 桌面基准已有 `/api/transcript`、媒体回听、原文导出、场景切换 | 不代表 Windows 包或手机端已经包含这些接口 |

@@ -54,6 +54,10 @@ softmax。温度值被钳制在 [0.5, 5.0]：低于 1 的原始温度是锐化�
 性能优化需测量后评估：MLX 原生路径、三题共享计算的前缀缓存、按平台验证量化导出。
 所有优化均以相同输入、概率一致性测试和实际性能记录为依据。
 
+## 平台边界
+
+平台合同与选择入口位于 `platforms/base.py`、`platforms/factory.py`，原生实现放 `platforms/<平台>/`。Mac 捕获、Apple Whisper 和 Qwen3 MLX 调用已归入 `platforms/macos/`；公共 ASR 编排和 ONNX/CPU 路径保留。网页通过公共 bridge 调用私有原生桥，普通浏览器继续使用网页回退。系统声音当前仍只接入 Mac，Windows WASAPI 与手机客户端按开发计划继续推进。迁移和验收范围见 [平台索引](platforms/README.md)。
+
 ## 服务与界面
 
 FastAPI 单进程承载三件事：`/ws/audio` 接收浏览器麦克风 PCM（int16/16kHz/单声道）、

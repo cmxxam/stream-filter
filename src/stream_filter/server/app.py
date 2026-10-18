@@ -35,12 +35,6 @@ from stream_filter.asr.online import (
     validate_ws_url,
 )
 from stream_filter.asr.recheck import AudioRechecker, AudioRecheckError
-from stream_filter.asr.system_audio import (
-    CaptureError,
-    applications,
-    capture_helper,
-    helper_command,
-)
 from stream_filter.asr.whisper_live import WhisperLiveSession
 from stream_filter.config import REPO_ROOT, data_root, load_config, save_user_env_value
 from stream_filter.decision.cascade_router import ACTION_INSTRUCTIONS, LEARNING_ACTION_INSTRUCTIONS
@@ -61,6 +55,9 @@ from stream_filter.llm.terminology import (
     source_reading,
 )
 from stream_filter.pipeline import FilterPipeline
+from stream_filter.platforms.base import CaptureError
+from stream_filter.platforms.factory import audio_applications, request_audio_permission
+from stream_filter.platforms.factory import audio_sources as platform_audio_sources
 from stream_filter.server.archived_recheck import ArchivedAudioRechecker
 from stream_filter.server.auth import PairingMiddleware, connection_authorized
 from stream_filter.server.content import (
@@ -1876,20 +1873,11 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
 
     @app.get("/api/audio/sources")
     async def audio_sources():
-        if sys.platform != "darwin":
-            return {"supported": False, "permission": "unavailable", "applications": []}
-        capture_helper()
-        permission = await helper_command("--permission")
-        return {
-            "supported": True,
-            "permission": permission,
-            "microphone_permission": await helper_command("--microphone-permission"),
-            "applications": await applications(),
-        }
+        return await platform_audio_sources()
 
     @app.post("/api/audio/permission")
     async def audio_permission():
-        return {"permission": await helper_command("--request-permission")}
+        return {"permission": await request_audio_permission()}
 
     @app.get("/api/audio/live")
     async def live_status():
@@ -2195,7 +2183,7 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
             raise HTTPException(status_code=422, detail="请先选择具体软件或浏览器")
         if file_tasks or audio_lock.locked():
             raise HTTPException(status_code=409, detail="已有音频正在处理，请先停止")
-        available = await applications() if body.source == "application" else []
+        available = await audio_applications() if body.source == "application" else []
         await auto_rechecks.wait_current()
         name = "麦克风与外界声音" if body.source == "microphone" else "全部系统声音"
         if body.source == "application" and body.pid:
@@ -2264,7 +2252,7 @@ def create_app(config: dict | None = None, *, enable_summary: bool = True) -> Fa
             raise HTTPException(status_code=409, detail="请先开始监听")
         name = "麦克风与外界声音" if body.source == "microphone" else "全部系统声音"
         if body.source == "application" and body.pid:
-            listing = await applications()
+            listing = await audio_applications()
             selected = next((item for item in listing if item["pid"] == body.pid), None)
             if selected is None:
                 raise HTTPException(status_code=404, detail="所选软件已退出，请刷新软件列表")

@@ -3,11 +3,11 @@ import platform
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def build_capture():
-    directory = ROOT / "build/macos-audio"
+    directory = ROOT / "build/macos/audio"
     temporary = directory / "compiler-temp"
     temporary.mkdir(parents=True, exist_ok=True)
     output = directory / "capture"

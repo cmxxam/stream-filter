@@ -1,3 +1,4 @@
+import { postNativeMessage } from "./platforms/bridge.js";
 import { diagramStyle } from "./diagram-style.js";
 const ns = "http://www.w3.org/2000/svg";
 const kinds = {knowledge: "知识", decision: "结论", action: "任务", question: "问题", context: "背景"};
@@ -238,7 +239,7 @@ export function createMeetingMap(container, {generate, locate, edit, realtime = 
   download.onclick = () => {
     const exported = buildSvg(data.sections, "full", false).drawing;
     const content = new XMLSerializer().serializeToString(exported);
-    if (window.webkit?.messageHandlers?.exportStructure) { window.webkit.messageHandlers.exportStructure.postMessage({svg: content}); return; }
+    if (postNativeMessage("exportStructure", {svg: content})) return;
     const url = URL.createObjectURL(new Blob([content], {type: "image/svg+xml;charset=utf-8"}));
     const link = element("a"); link.href = url; link.download = (data.title || "会议") + "-结构图.svg"; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);

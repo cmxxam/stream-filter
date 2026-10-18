@@ -6,13 +6,8 @@ import sys
 from collections import deque
 from pathlib import Path
 
-
-class CaptureError(RuntimeError):
-    pass
-
-
-class CaptureInterrupted(CaptureError):
-    pass
+from stream_filter.config import REPO_ROOT
+from stream_filter.platforms.base import CaptureError, CaptureInterrupted
 
 
 def capture_helper() -> Path:
@@ -21,7 +16,7 @@ def capture_helper() -> Path:
     if getattr(sys, "frozen", False):
         path = Path(sys.executable).parent / "capture"
     else:
-        path = Path(__file__).resolve().parents[3] / "build/macos-audio/capture"
+        path = REPO_ROOT / "build/macos/audio/capture"
     if not path.is_file() or not os.access(path, os.X_OK):
         raise CaptureError("声音录制组件缺失，请重新安装完整软件后再试；已保存的会议不受影响。")
     return path

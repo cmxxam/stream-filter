@@ -1,14 +1,13 @@
 import sys
-from pathlib import Path
 
 import pytest
 
-from stream_filter.asr.system_audio import applications, capture_helper, helper_command
+from stream_filter.config import REPO_ROOT
+from stream_filter.platforms.macos.audio import applications, capture_helper, helper_command
 
 
 @pytest.mark.skipif(
-    sys.platform != "darwin"
-    or not (Path(__file__).resolve().parents[1] / "build/macos-audio/capture").is_file(),
+    sys.platform != "darwin" or not (REPO_ROOT / "build/macos/audio/capture").is_file(),
     reason="需要真实 macOS 系统接口及已构建的捕获组件",
 )
 async def test_native_permission_and_application_listing():
