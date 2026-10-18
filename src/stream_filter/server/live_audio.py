@@ -263,11 +263,7 @@ class LiveAudioSession:
         decode_started = time.monotonic()
         final = await self._worker(self.recognizer.finish)
         await self._events(final, offset, (time.monotonic() - decode_started) * 1000)
-        for event in self.asr.finish_sentence():
-            event.audio_ref = {"id": journal.directory.name, "offset": offset, "kind": "pcm"}
-            event.start += offset
-            event.end += offset
-            await self.pipeline.push_asr_event(event)
+        await self._events(RecognitionResult(list(self.asr.finish_sentence())), offset)
         await self.pipeline.finish_input()
         if self.verify_tasks:
             # 停止前等在途复核完成，保证归档原稿带上云端对照与修订结果

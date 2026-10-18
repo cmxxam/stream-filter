@@ -1,6 +1,6 @@
 // 主题切换：读取 /api/themes 列出主题文件，卡片选择并记忆，动态替换主题样式表
 const STORAGE_KEY = "stream-filter.theme";
-// 内置主题兜底列表；/api/themes 可用时以服务端目录为准，色板取各主题文件的实际变量
+// 内置主题的展示信息，主题目录以服务端响应为准。
 const BUILTIN = [
   {id: "default", name: "墨韵", description: "宣纸为底，浓墨为文；山水只作极淡底纹", swatch: ["#f5f1e6", "#fffdf7", "#26211a"]},
 ];
@@ -25,7 +25,7 @@ export function initThemeLink() {
 }
 
 export function createThemePicker(container, status) {
-  let themes = BUILTIN;
+  let themes = [];
   function render() {
     container.replaceChildren();
     for (const theme of themes) {
@@ -56,24 +56,23 @@ export function createThemePicker(container, status) {
     }
   }
   async function load() {
-    try {
-      const response = await fetch("/api/themes");
-      if (!response.ok) throw Error("内置主题");
-      const data = await response.json();
-      const listed = (Array.isArray(data) ? data : data.themes || [])
-        .filter(theme => theme && SAFE_ID.test(theme.id));
-      if (!listed.some(theme => theme.id === "default")) {
-        listed.unshift(builtin("default"));
-      }
-      themes = listed;
-    } catch {
-      themes = BUILTIN;
+    const response = await fetch("/api/themes");
+    if (!response.ok) throw Error(`读取主题列表失败：HTTP ${response.status}`);
+    const data = await response.json();
+    const listed = Array.isArray(data) ? data : data.themes;
+    if (!Array.isArray(listed) || !listed.every(theme => theme && SAFE_ID.test(theme.id))) {
+      throw Error("主题列表格式错误");
     }
+    if (!listed.some(theme => theme.id === "default")) throw Error("主题列表缺少默认主题");
+    themes = listed;
     render();
   }
   window.addEventListener("storage", event => {
     if (event.key === STORAGE_KEY) render();
   });
-  load();
+  load().catch(error => {
+    if (status) status.textContent = error.message;
+    throw error;
+  });
   render();
 }

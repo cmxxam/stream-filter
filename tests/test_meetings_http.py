@@ -5,10 +5,12 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 import pytest_asyncio
 import uvicorn
 from playwright.async_api import async_playwright
 
+from stream_filter.asr.engine import AsrEvent
 from stream_filter.config import load_config
 from stream_filter.server.app import create_app
 
@@ -38,15 +40,18 @@ async def service(tmp_path, monkeypatch):
                     await task
                     raise RuntimeError("服务未启动")
                 await asyncio.sleep(0.05)
-        yield f"http://127.0.0.1:{port}", tmp_path / "Meetings"
+        yield f"http://127.0.0.1:{port}", tmp_path / "Meetings", app
     finally:
         server.should_exit = True
         await asyncio.wait_for(task, timeout=30)
         listener.close()
 
 
+@pytest.mark.skipif(
+    not AUDIO.is_file(), reason="缺少真实测试音频，可用 STREAM_FILTER_TEST_AUDIO 指定"
+)
 async def test_file_transcription_becomes_meeting_with_full_record(service):
-    url, meetings_root = service
+    url, meetings_root, _ = service
     async with httpx.AsyncClient(base_url=url, timeout=30, trust_env=False) as client:
         settings = (await client.get("/api/settings")).json()
         assert settings["key_configured"] is False
@@ -232,7 +237,7 @@ async def test_file_transcription_becomes_meeting_with_full_record(service):
 
 
 async def test_workspace_navigation_and_real_folder_creation(service):
-    url, root = service
+    url, root, _ = service
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             headless=True, executable_path=os.environ.get("STREAM_FILTER_TEST_BROWSER_EXECUTABLE")
@@ -295,7 +300,7 @@ async def test_workspace_navigation_and_real_folder_creation(service):
 
 
 async def test_live_guidance_and_reading_space_remain_usable(service):
-    url, _ = service
+    url, _, _ = service
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             headless=True, executable_path=os.environ.get("STREAM_FILTER_TEST_BROWSER_EXECUTABLE")
@@ -315,5 +320,53 @@ async def test_live_guidance_and_reading_space_remain_usable(service):
                 boxes = [await page.locator(selector).bounding_box() for selector in controls]
                 for left, right in zip(boxes, boxes[1:], strict=False):
                     assert left["y"] + left["height"] <= right["y"] + 1, "主要操作区域相互遮挡"
+        finally:
+            await browser.close()
+
+
+async def test_compact_selection_survives_live_updates(service):
+    url, _, app = service
+    pipeline = app.state.pipeline
+    first = "请在周四下午五点前提交接口测试报告。"
+    second = "音频采用十六千赫兹单声道格式。"
+    await pipeline.push_asr_event(
+        AsrEvent(kind="line", text=first, start=0, end=5, final_sentence=True)
+    )
+    await pipeline.finish_input()
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            headless=True, executable_path=os.environ.get("STREAM_FILTER_TEST_BROWSER_EXECUTABLE")
+        )
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 820})
+            await page.add_init_script("localStorage.setItem('stream-filter.tutorial.done', '1')")
+            await page.goto(url)
+            await page.locator("#compact-window").click()
+            await page.wait_for_function(
+                "text => document.getElementById('compact-text').textContent === text", arg=first
+            )
+            selected = await page.evaluate(
+                """() => {
+                    const text = document.getElementById('compact-text').firstChild;
+                    const range = document.createRange();
+                    range.setStart(text, 0); range.setEnd(text, 6);
+                    const selection = window.getSelection();
+                    selection.removeAllRanges(); selection.addRange(range);
+                    return selection.toString();
+                }"""
+            )
+            await pipeline.push_asr_event(
+                AsrEvent(kind="line", text=second, start=5, end=10, final_sentence=True)
+            )
+            await pipeline.finish_input()
+            await page.wait_for_function(
+                "document.querySelectorAll('#transcript .line').length === 2"
+            )
+            assert await page.evaluate("window.getSelection().toString()") == selected
+            assert await page.locator("#compact-text").text_content() == first
+            await page.evaluate("window.getSelection().removeAllRanges()")
+            await page.wait_for_function(
+                "text => document.getElementById('compact-text').textContent === text", arg=second
+            )
         finally:
             await browser.close()

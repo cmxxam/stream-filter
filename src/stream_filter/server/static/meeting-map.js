@@ -140,16 +140,16 @@ export function createMeetingMap(container, {generate, locate, edit, realtime = 
     }
     if (narrow) {
       card(16, 70, width - 32, data.title, "全文 · " + data.covered_source_ids.length + " 条原句", "root");
-      let y = 186, previousY = 116;
+      let y = 186, previousY = 116, previousX = width / 2;
       for (const section of sections) {
-        connect(width / 2, previousY, width / 2, y - 46, true);
+        connect(realtime ? previousX : width / 2, previousY, width / 2, y - 46, true);
         card(16, y, width - 32, section.title, "主题 · " + section.points.length + " 个要点", "topic", () => showSection(section));
-        previousY = y + 46; y += 116;
+        previousY = y + 46; previousX = width / 2; y += 116;
         if (view !== "overview") for (const point of section.points) {
-          connect(28, previousY, 28, y - 46, true);
+          connect(realtime ? previousX : 28, previousY, realtime ? width / 2 + 6 : 28, y - 46, true);
           card(28, y, width - 44, point.title, kinds[point.kind] + " · " + point.evidence.length + " 条引用",
             point.kind === "action" ? "action" : "point", () => showPoint(point), point.detail, point.evidence.length);
-          previousY = y + 46; y += 116;
+          previousY = y + 46; previousX = width / 2 + 6; y += 116;
         }
       }
     } else if (view === "overview") {
@@ -169,7 +169,15 @@ export function createMeetingMap(container, {generate, locate, edit, realtime = 
         lanes.push({...lane, laneY, middle: laneY + lane.laneHeight / 2, points});
         laneY += lane.laneHeight + 26;
       }
-      for (const lane of lanes) connect(134, 116, laneX + 4, lane.middle);
+      if (realtime && lanes.length) {
+        arrows.append(svgElement("path", {d: `M134 116 V140 H12 V${lanes.at(-1).laneY + 34}`, class: "diagram-flow"}));
+        for (const lane of lanes) arrows.append(svgElement("path", {
+          d: `M12 ${lane.laneY + 34} H${laneX}`,
+          class: "diagram-flow", "marker-end": `url(#${markerId})`,
+        }));
+      } else {
+        for (const lane of lanes) connect(134, 116, laneX + 4, lane.middle);
+      }
       for (const lane of lanes) {
         lanesLayer.append(svgElement("rect", {x: laneX, y: lane.laneY, width: laneWidth, height: lane.laneHeight, rx: 14, class: "diagram-lane"}));
         if (interactive) {

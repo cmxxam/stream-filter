@@ -9,6 +9,33 @@ export function createLiveWorkspace({navigate, locate}) {
   let activeMeeting = null, latestStructure = null;
   let preview = null;
   let minutes = [];
+  const transparencyKey = "stream-filter.compact-transparency";
+  const savedTransparency = Number(localStorage.getItem(transparencyKey) ?? 55);
+  const transparency = $("compact-transparency");
+  transparency.value = String(Number.isFinite(savedTransparency) ? Math.min(100, Math.max(0, savedTransparency)) : 55);
+  function applyTransparency() {
+    const value = Number(transparency.value);
+    document.documentElement.style.setProperty("--compact-background-alpha", String(1 - value / 100));
+    $("compact-transparency-value").textContent = `${value}%`;
+  }
+  applyTransparency();
+  transparency.addEventListener("input", () => {
+    applyTransparency();
+    localStorage.setItem(transparencyKey, transparency.value);
+  });
+  const fontSizeKey = "stream-filter.compact-font-size";
+  const fontSize = $("compact-font-size");
+  const savedFontSize = Number(localStorage.getItem(fontSizeKey) ?? 24);
+  fontSize.value = String(Number.isFinite(savedFontSize) ? Math.min(32, Math.max(18, savedFontSize)) : 24);
+  function applyFontSize() {
+    document.documentElement.style.setProperty("--compact-font-size", `${fontSize.value}px`);
+    $("compact-font-size-value").textContent = fontSize.value;
+  }
+  applyFontSize();
+  fontSize.addEventListener("input", () => {
+    applyFontSize();
+    localStorage.setItem(fontSizeKey, fontSize.value);
+  });
   const key = source => `${source.session_id}:${source.source_id}`;
   const locateMapSource = sourceId => {
     const source = [...sources.values()].find(row => row.source_id === sourceId);
@@ -30,6 +57,101 @@ export function createLiveWorkspace({navigate, locate}) {
     window.webkit?.messageHandlers?.meetingWindow?.postMessage(
       {compact, pinned, danmaku, clickThrough});
   }
+  function resizeWindow(width, height, corner) {
+    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+      {compact, pinned, danmaku, clickThrough, size: {width, height}, corner});
+  }
+  const reader = $("compact-reader");
+  let currentRenderPending = false;
+  let outlineRenderPending = false;
+  const pendingReaderText = new Map();
+  function readerHasSelection() {
+    const selection = window.getSelection();
+    return selection && !selection.isCollapsed &&
+      (reader.contains(selection.anchorNode) || reader.contains(selection.focusNode));
+  }
+  document.addEventListener("selectionchange", () => {
+    if (readerHasSelection()) return;
+    if (currentRenderPending) renderCurrent();
+    if (outlineRenderPending) renderOutline();
+    for (const [id, text] of pendingReaderText) $(id).textContent = text;
+    pendingReaderText.clear();
+  });
+  function setReaderText(id, text) {
+    const element = $(id);
+    if (readerHasSelection()) {
+      pendingReaderText.set(id, text);
+      return;
+    }
+    element.textContent = text;
+    pendingReaderText.delete(id);
+  }
+  let windowDrag = null;
+  function moveWindow(phase, x = 0, y = 0) {
+    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+      {compact, pinned, danmaku, clickThrough, move: {phase, x, y}});
+  }
+  function overText(event) {
+    const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
+    if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return false;
+    const text = caret.startContainer;
+    const offset = caret.startOffset;
+    const range = document.createRange();
+    range.setStart(text, Math.max(0, offset - 1));
+    range.setEnd(text, Math.min(text.length, offset + 1));
+    return [...range.getClientRects()].some(rect => event.clientX >= rect.left &&
+      event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
+  }
+  reader.addEventListener("pointerdown", event => {
+    if (!compact || danmaku || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
+    if (event.target.closest("button, input, select, textarea, a, summary, [contenteditable], [role='button']")) return;
+    if (!event.altKey && overText(event)) return;
+    event.preventDefault();
+    windowDrag = {x: event.screenX, y: event.screenY};
+    reader.setPointerCapture(event.pointerId);
+    reader.classList.add("window-dragging");
+    moveWindow("start");
+  });
+  reader.addEventListener("pointermove", event => {
+    if (!windowDrag) return;
+    moveWindow("update", event.screenX - windowDrag.x, event.screenY - windowDrag.y);
+  });
+  function endWindowDrag() {
+    if (!windowDrag) return;
+    windowDrag = null;
+    reader.classList.remove("window-dragging");
+    moveWindow("end");
+  }
+  reader.addEventListener("pointerup", endWindowDrag);
+  reader.addEventListener("pointercancel", endWindowDrag);
+  reader.addEventListener("lostpointercapture", endWindowDrag);
+  document.querySelectorAll(".compact-resize").forEach(handle => {
+    const corner = handle.dataset.corner;
+    const horizontal = corner.endsWith("w") ? -1 : 1;
+    const vertical = corner.startsWith("n") ? -1 : 1;
+    let start = null;
+    handle.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      start = {x: event.screenX, y: event.screenY, width: innerWidth, height: innerHeight};
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener("pointermove", event => {
+      if (start) resizeWindow(start.width + horizontal * (event.screenX - start.x),
+        start.height + vertical * (event.screenY - start.y), corner);
+    });
+    const endResize = () => { start = null; };
+    handle.addEventListener("pointerup", endResize);
+    handle.addEventListener("pointercancel", endResize);
+    handle.addEventListener("lostpointercapture", endResize);
+    handle.addEventListener("keydown", event => {
+      const steps = {ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20]};
+      if (!steps[event.key]) return;
+      event.preventDefault();
+      resizeWindow(innerWidth + horizontal * steps[event.key][0],
+        innerHeight + vertical * steps[event.key][1], corner);
+    });
+  });
   function windowMode(enabled) {
     compact = enabled;
     danmaku = false;
@@ -60,6 +182,9 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   $("compact-window").onclick = () => windowMode(true);
   $("compact-return").onclick = () => windowMode(false);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && compact) windowMode(false);
+  });
   $("compact-danmaku").onclick = () => danmakuMode(true);
   $("danmaku-expand").onclick = () => windowMode(false);
   $("compact-pin").onclick = () => {
@@ -128,6 +253,8 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   function renderCurrent() {
     if (!selected) return;
+    if (readerHasSelection()) { currentRenderPending = true; return; }
+    currentRenderPending = false;
     $("compact-text").textContent = selected.revised ?? selected.text;
     // 新句落纸：重触发墨迹写入动画（外观由主题 CSS 定义）
     const written = $("compact-text");
@@ -183,6 +310,8 @@ export function createLiveWorkspace({navigate, locate}) {
     return grouped;
   }
   function renderOutline() {
+    if (compact && readerHasSelection()) { outlineRenderPending = true; return; }
+    outlineRenderPending = false;
     const grouped = groups();
     $("live-outline-status").textContent = `${sources.size}句原文 · ${grouped.length}个话题段 · 实时草图随逐句理解更新，存疑内容保留标记。`;
     const draft = {title: $("meeting-name").value.trim() || "当前会议", draft: true,
@@ -227,7 +356,7 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   function event(value) {
     if (!activeMeeting || (value.id || value.meeting_id) === activeMeeting) rollingView.event(value);
-    if (value.type === "transcript") { preview = null; $("compact-partial").textContent = ""; add(value); changed(); }
+    if (value.type === "transcript") { preview = null; setReaderText("compact-partial", ""); add(value); changed(); }
     if (["partial", "preview_decision"].includes(value.type) && value.preview_id) {
       if (preview?.preview_id === value.preview_id && preview.preview_revision > value.preview_revision) return;
       preview = {...value, result: value.type === "preview_decision" ? value : null};
@@ -254,16 +383,20 @@ export function createLiveWorkspace({navigate, locate}) {
       if (!latestStructure?.manual) latestStructure = null;
       changed();
     }
-    if (value.type === "partial") $("compact-partial").textContent = value.text ? "识别中：" + value.text : "";
+    if (value.type === "partial") setReaderText("compact-partial", value.text ? "识别中：" + value.text : "");
+    if (value.type === "file_started") setReaderText("compact-status", "正在处理录音");
+    if (value.type === "file_progress") setReaderText("compact-status", `录音 ${Math.floor(value.processed / 60)}:${String(Math.floor(value.processed % 60)).padStart(2, "0")} / ${Math.floor(value.duration / 60)}:${String(Math.floor(value.duration % 60)).padStart(2, "0")}`);
+    if (value.type === "file_done") setReaderText("compact-status", "录音处理完成");
+    if (value.type === "audio_error") setReaderText("compact-status", "录音处理失败");
     if (value.type === "meeting_structure" && activeMeeting && value.id === activeMeeting) { latestStructure = value.structure; renderOutline(); }
     if (value.type === "live_audio") {
       const labels = {idle: "尚未开始", listening: "正在录制", starting: "准备中", reconnecting: "恢复连接中", switching: "切换来源中", stopping: "保存中", stopped: "已暂停或结束", error: "录制出错"};
-      $("compact-status").textContent = labels[value.state] + (value.name ? " · " + value.name : "");
+      setReaderText("compact-status", labels[value.state] + (value.name ? " · " + value.name : ""));
       $("compact-pause").disabled = value.state !== "listening";
       $("compact-resume").disabled = value.state !== "stopped";
       $("compact-stop").disabled = ["idle", "stopping"].includes(value.state);
       const budget = Number($("response-budget").value);
-      $("compact-delay").textContent = value.error || (value.lag_seconds > budget ? `识别积压 ${value.lag_seconds} 秒，已超过设定等待；音频继续保存。` : value.lag_seconds ? `待识别 ${value.lag_seconds} 秒` : "");
+      setReaderText("compact-delay", value.error || (value.lag_seconds > budget ? `识别积压 ${value.lag_seconds} 秒，已超过设定等待；音频继续保存。` : value.lag_seconds ? `待识别 ${value.lag_seconds} 秒` : ""));
     }
   }
   async function restore() {

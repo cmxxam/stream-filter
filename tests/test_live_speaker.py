@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from stream_filter.config import REPO_ROOT
+from stream_filter.config import REPO_ROOT, load_config
+from stream_filter.decision.laya_engine import LayaEngine
+from stream_filter.pipeline import FilterPipeline
 
 MODEL = REPO_ROOT / "models" / "asr" / "campplus" / "campplus.onnx"
 AUDIO = REPO_ROOT / "fixtures" / "speaker"
@@ -16,16 +18,6 @@ pytestmark = [
     ),
     pytest.mark.skipif(not AUDIO.exists(), reason="缺少 fixtures/speaker 本地测试音频"),
 ]
-
-
-class RecordingPipeline:
-    """测试装置：只记录推送进来的 ASR 事件。"""
-
-    def __init__(self):
-        self.events = []
-
-    async def push_asr_event(self, event):
-        self.events.append(event)
 
 
 @pytest.fixture
@@ -43,7 +35,8 @@ def build_session(labeler):
     from stream_filter.asr.engine import AsrEvent
     from stream_filter.server.live_audio import LiveAudioSession
 
-    pipeline = RecordingPipeline()
+    config = load_config()
+    pipeline = FilterPipeline(config, LayaEngine.from_config(config))
     session = LiveAudioSession(pipeline, None, asyncio.Lock(), speaker_labeler=labeler)
     return session, AsrEvent
 
@@ -63,7 +56,7 @@ def test_finished_sentence_gets_speaker_label(loaded_audio, tmp_path):
     front = RecognitionResult([event])
     asyncio.run(session._events(front, offset=0.0))
 
-    assert session.pipeline.events[-1].speaker == 1
+    assert session.pipeline.transcript()[-1]["speaker"] == 1
 
 
 def test_second_speaker_gets_next_label(loaded_audio, tmp_path):
@@ -84,8 +77,8 @@ def test_second_speaker_gets_next_label(loaded_audio, tmp_path):
     asyncio.run(session._events(RecognitionResult([first]), offset=0.0))
     asyncio.run(session._events(RecognitionResult([second]), offset=0.0))
 
-    assert session.pipeline.events[0].speaker == 1
-    assert session.pipeline.events[1].speaker == 2
+    assert session.pipeline.transcript()[0]["speaker"] == 1
+    assert session.pipeline.transcript()[1]["speaker"] == 2
 
 
 def test_partial_events_skip_labeling(loaded_audio, tmp_path):
@@ -101,7 +94,9 @@ def test_partial_events_skip_labeling(loaded_audio, tmp_path):
 
     partial = AsrEvent(kind="partial", text="未完", start=0.0, end=5.0)
     asyncio.run(session._events(RecognitionResult([partial]), offset=0.0))
-    assert session.pipeline.events[0].speaker is None
+    assert partial.speaker is None
+    assert session.pipeline.current_preview["text"] == "未完"
+    assert session.pipeline.transcript() == []
 
 
 def test_labeler_absent_keeps_events_flow(tmp_path):
@@ -110,10 +105,11 @@ def test_labeler_absent_keeps_events_flow(tmp_path):
     from stream_filter.asr.engine import AsrEvent
     from stream_filter.server.live_audio import LiveAudioSession
 
-    pipeline = RecordingPipeline()
+    config = load_config()
+    pipeline = FilterPipeline(config, LayaEngine.from_config(config))
     session = LiveAudioSession(pipeline, None, asyncio.Lock(), speaker_labeler=None)
     session.journal = AudioJournal(tmp_path / "run4")
     event = AsrEvent(kind="line", text="无标注器", start=0.0, end=5.0, final_sentence=True)
     asyncio.run(session._events(RecognitionResult([event]), offset=0.0))
-    assert session.pipeline.events[0].speaker is None
-    assert session.pipeline.events[0].text == "无标注器"
+    assert session.pipeline.transcript()[0]["speaker"] is None
+    assert session.pipeline.transcript()[0]["text"] == "无标注器"

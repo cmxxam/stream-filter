@@ -17,7 +17,6 @@ import { createRollingMinutes, rollingStructure } from "./rolling-minutes.js";
 import { createTutorialOverlay, tutorialDone } from "./tutorial-overlay.js";
 import { createThemePicker, initThemeLink } from "./theme-switcher.js";
 import { initThemeFx } from "./theme-fx.js";
-import { initInkFall } from "./ink-fall.js";
 import { createOnlineServices } from "./online-services.js";
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -25,7 +24,6 @@ import { createOnlineServices } from "./online-services.js";
   createOnlineServices();
   initThemeLink();
   initThemeFx();
-  initInkFall();
   createThemePicker($("theme-cards"), $("theme-status"));
   const contentWorkspace = createContentWorkspace($("content-page"), {navigate,
     changed: (id, structure) => { if (structure && (!latestMapMeeting || latestMapMeeting === id)) mapView.render(structure); }

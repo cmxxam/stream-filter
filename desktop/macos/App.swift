@@ -51,6 +51,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     var webMinimumHeight: NSLayoutConstraint?
     var compactWindow = false
     var danmakuWindow = false
+    var compactDragOrigin: NSPoint?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         prepare()
@@ -289,13 +290,21 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             let clickThrough = body["clickThrough"] as? Bool ?? false
             let pinned = body["pinned"] as? Bool ?? true
             if compact != compactWindow || danmaku != danmakuWindow {
+                compactDragOrigin = nil
                 if compact && !compactWindow { normalFrame = window.frame }
                 compactWindow = compact
                 danmakuWindow = compact && danmaku
                 if compact {
+                    window.styleMask.insert(.fullSizeContentView)
+                    window.titleVisibility = .hidden
+                    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                        window.standardWindowButton(button)?.isHidden = true
+                    }
                     window.isOpaque = false
-                    window.backgroundColor = danmakuWindow ? .clear : window.backgroundColor
-                    web.setValue(!danmakuWindow, forKey: "drawsBackground")
+                    window.backgroundColor = .clear
+                    window.titlebarAppearsTransparent = true
+                    window.hasShadow = false
+                    web.setValue(false, forKey: "drawsBackground")
                     window.isMovableByWindowBackground = danmakuWindow
                     if danmakuWindow {
                         webMinimumHeight?.constant = 110
@@ -305,17 +314,25 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                                                width: 600, height: 190), display: true)
                         window.title = "声页 · 弹幕条"
                     } else {
-                        webMinimumHeight?.constant = 260
-                        window.minSize = NSSize(width: 340, height: 340)
+                        webMinimumHeight?.constant = 360
+                        window.minSize = NSSize(width: 380, height: 380)
                         let visible = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
-                        window.setFrame(NSRect(x: visible.maxX - 440, y: visible.maxY - 660, width: 420, height: 640), display: true)
+                        window.setFrame(NSRect(x: visible.maxX - 580, y: visible.minY + 32, width: 560, height: 540), display: true)
                         window.title = "声页 · 会议小窗"
                     }
                 } else {
+                    window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+                    window.titleVisibility = .visible
+                    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                        window.standardWindowButton(button)?.isHidden = false
+                    }
                     webMinimumHeight?.constant = 500
                     window.minSize = NSSize(width: 850, height: 620)
                     web.setValue(true, forKey: "drawsBackground")
                     window.isOpaque = true
+                    window.backgroundColor = .windowBackgroundColor
+                    window.titlebarAppearsTransparent = false
+                    window.hasShadow = true
                     window.isMovableByWindowBackground = false
                     if let frame = normalFrame { window.setFrame(frame, display: true) }
                     window.title = "声页 · 实时会议空间"
@@ -325,6 +342,36 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             window.ignoresMouseEvents = compactWindow && clickThrough
             window.level = compact && pinned ? .floating : .normal
             window.collectionBehavior = compact ? [.canJoinAllSpaces, .fullScreenAuxiliary] : []
+            if compactWindow && !danmakuWindow, let move = body["move"] as? [String: Any],
+               let phase = move["phase"] as? String {
+                if phase == "start" { compactDragOrigin = window.frame.origin }
+                if phase == "end" { compactDragOrigin = nil }
+                if phase == "update", let origin = compactDragOrigin,
+                   let x = move["x"] as? Double, let y = move["y"] as? Double,
+                   x.isFinite && y.isFinite {
+                    let visible = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+                    let frame = window.frame
+                    window.setFrameOrigin(NSPoint(
+                        x: min(max(origin.x + x, visible.minX), visible.maxX - frame.width),
+                        y: min(max(origin.y - y, visible.minY), visible.maxY - frame.height)))
+                }
+            }
+            if compactWindow && !danmakuWindow,
+               let size = body["size"] as? [String: Double],
+               let width = size["width"], let height = size["height"],
+               width.isFinite && height.isFinite {
+                let visible = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+                let boundedWidth = min(max(width, window.minSize.width), visible.width)
+                let boundedHeight = min(max(height, window.minSize.height), visible.height)
+                let corner = body["corner"] as? String ?? "se"
+                var frame = window.frame
+                let x = corner.hasSuffix("w") ? frame.maxX - boundedWidth : frame.minX
+                let y = corner.hasPrefix("n") ? frame.minY : frame.maxY - boundedHeight
+                frame.origin.x = min(max(x, visible.minX), visible.maxX - boundedWidth)
+                frame.origin.y = min(max(y, visible.minY), visible.maxY - boundedHeight)
+                frame.size = NSSize(width: boundedWidth, height: boundedHeight)
+                window.setFrame(frame, display: true)
+            }
         }
         if message.name == "exportNotes", let body = message.body as? [String: String],
            let markdown = body["markdown"], markdown.utf8.count <= 8_000_000 {
@@ -499,11 +546,31 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 document.getElementById('compact-window').click();
                 while (!document.body.classList.contains('compact-mode') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
                 await new Promise(resolve => setTimeout(resolve, 300));
-                if (document.getElementById('compact-reader').hidden) throw Error('会议小窗没有显示');
+                const reader = document.getElementById('compact-reader');
+                if (reader.hidden) throw Error('会议小窗没有显示');
+                const slider = document.getElementById('compact-transparency');
+                const originalTransparency = slider.value;
+                slider.value = '100';
+                slider.dispatchEvent(new Event('input'));
+                for (const element of [document.documentElement, document.body, reader, ...reader.querySelectorAll('*')]) {
+                    if (element.classList.contains('compact-overlay-controls')) continue;
+                    const style = getComputedStyle(element);
+                    if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none') throw Error('会议小窗存在背景填充');
+                }
+                if (getComputedStyle(document.body, '::after').display !== 'none') throw Error('会议小窗存在背景装饰');
+                slider.value = '0';
+                slider.dispatchEvent(new Event('input'));
+                if (getComputedStyle(reader).backgroundColor !== 'rgb(0, 0, 0)') throw Error('会议小窗黑色背景不可调节');
+                slider.value = originalTransparency;
+                slider.dispatchEvent(new Event('input'));
                 return true;
                 """#, arguments: [:], in: nil, in: .page, completionHandler: { result in
                     guard case .success = result, self.compactWindow, self.window.level == .floating,
-                          self.window.frame.width <= 421, self.window.minSize.width == 340 else {
+                          !self.window.isOpaque, self.window.backgroundColor == .clear,
+                          self.web.value(forKey: "drawsBackground") as? Bool == false,
+                          self.window.titleVisibility == .hidden,
+                          self.window.styleMask.contains(.fullSizeContentView),
+                          self.window.frame.width <= 561, self.window.minSize.width == 380 else {
                         self.testFailed = true
                         print("STREAM_FILTER_WINDOW_TEST_ERROR compact \(result) \(self.window.frame)")
                         fflush(stdout); NSApp.terminate(nil); return

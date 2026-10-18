@@ -9,6 +9,7 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 - 识别新增hybrid及独立asr_hybrid_provider/asr_hybrid_mode；复核错误读取live_audio.verify_error，复核用量读取verify_billed_seconds。
 - 原句按(session_id,source_id)更新，recognition.asr_verify和asr_hybrid_compare表示同一句的云端对照，不新增口播句；人工revised优先。
 - 分类新增hybrid；details.engine_notes说明实际模型、耗时及错误，失败不显示成云端已复核。
+- 小窗需保留文字选择期间的内容，并在取消选择后刷新；移动与四角缩放相互独立。macOS的meetingWindow消息、位移方向和尺寸限制见[桌面应用](desktop-app.md)，Windows窗口按同等交互接入。
 - transcript/current_sentence保留可选speaker；编号仅表示本场说话人。模型列表分别读取role、installed和recommended。
 - 桌面包包含启动必需Laya；可选ASR模型通过软件内下载，手机不下载本地模型。桌面仍监听127.0.0.1动态端口，手机联调使用配对的通用局域网服务。
 - Windows和手机由B交付，当前未验收。B需提供基准提交、系统/设备版本、真实PCM、重连、撤销和尾句记录；A维护公共服务、接口、配置和依赖。

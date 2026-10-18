@@ -104,14 +104,21 @@ try {
   <p id="stream-warning" role="status" hidden></p>
 
   <section id="compact-reader" hidden aria-label="会议小窗">
-    <div id="ink-fall" aria-hidden="true"></div>
-    <div class="compact-heading"><strong>声页</strong><span id="compact-status" role="status">尚未开始录制</span><button id="compact-pin" aria-pressed="true">置顶</button><button id="compact-return">展开</button></div>
-    <div class="compact-controls"><button id="compact-pause" disabled>暂停</button><button id="compact-resume" disabled>继续</button><button id="compact-stop" disabled>结束并保存</button><button id="compact-guide">修改引导</button><button id="compact-follow">跟随最新</button><button id="compact-danmaku">弹幕条模式</button><label class="ink-fall-control" title="调节背景墨瀑的清晰度">墨瀑<input type="range" data-ink-fall min="0" max="100" value="50" aria-label="背景墨瀑清晰度"></label></div>
+    <div class="compact-heading"><strong>声页</strong><span id="compact-status" role="status">等待音频</span><button id="compact-return" title="返回完整工作区（Escape）">返回工作区</button></div>
     <p id="compact-partial" role="status"></p>
-    <div id="compact-current"><span id="compact-label">等待发言</span><blockquote id="compact-text">开始录制后，当前句与理解会持续更新。</blockquote><p id="compact-meaning"></p><button id="compact-edit">校对这句</button></div>
-    <details id="compact-neighborhood" open><summary>前后文与当前小点</summary><p id="compact-topic">尚无话题</p><div id="compact-context"></div></details>
-    <details open id="compact-map-panel"><summary>整场内容结构</summary><div id="compact-map"></div></details>
+    <div id="compact-current"><span id="compact-label">等待发言</span><blockquote id="compact-text">开始录制后，当前句与理解会持续更新。</blockquote><div class="compact-meaning-heading">这句话的理解<button id="compact-edit">校对这句</button></div><p id="compact-meaning"></p></div>
+    <details id="compact-neighborhood" open><summary>前后文与当前小点</summary><p id="compact-topic">尚无话题</p><div id="compact-context" aria-label="最近发言"></div></details>
+    <details id="compact-map-panel"><summary>整场内容结构</summary><div id="compact-map"></div></details>
+    <div class="compact-overlay-controls">
+      <label class="compact-transparency-control">背景透明度<input id="compact-transparency" type="range" min="0" max="100" value="55" aria-label="背景透明度"><output id="compact-transparency-value" for="compact-transparency">55%</output><button id="compact-pin" aria-pressed="true">置顶</button></label>
+      <label class="compact-transparency-control">阅读字号<input id="compact-font-size" type="range" min="18" max="32" value="24" aria-label="阅读字号"><output id="compact-font-size-value" for="compact-font-size">24</output><span>拖动四个角调整大小</span></label>
+      <div class="compact-controls"><button id="compact-pause" disabled>暂停</button><button id="compact-resume" disabled>继续</button><button id="compact-stop" disabled>结束并保存</button><button id="compact-guide">修改引导</button><button id="compact-follow">跟随最新</button><button id="compact-danmaku">弹幕条模式</button></div>
+    </div>
     <p id="compact-delay" role="status"></p>
+    <button class="compact-resize" data-corner="nw" aria-label="拖动左上角调整窗口大小" title="拖动左上角缩放，也可用方向键调整">⌜</button>
+    <button class="compact-resize" data-corner="ne" aria-label="拖动右上角调整窗口大小" title="拖动右上角缩放，也可用方向键调整">⌝</button>
+    <button class="compact-resize" data-corner="sw" aria-label="拖动左下角调整窗口大小" title="拖动左下角缩放，也可用方向键调整">⌞</button>
+    <button id="compact-resize" class="compact-resize" data-corner="se" aria-label="拖动右下角调整窗口大小" title="拖动右下角缩放，也可用方向键调整">⌟</button>
   </section>
   <section id="danmaku-reader" hidden aria-label="透明弹幕条">
     <div id="danmaku-feed" aria-label="逐句分析弹幕"></div>
