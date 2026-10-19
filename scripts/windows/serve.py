@@ -38,6 +38,7 @@ def main():
     config["meetings_directory"] = str(data / "Meetings")
     config["asr"]["recording_directory"] = str(data / "Recordings")
     config["subtitle_workdir"] = str(data / "Subtitles")
+    config["preferences_directory"] = str(data / "Preferences")
     print(f"SOURCE_ROOT={REPO_ROOT}", flush=True)
     print(f"DATA_ROOT={data}", flush=True)
     print(f"MODELS_ROOT={config['models_directory']}", flush=True)

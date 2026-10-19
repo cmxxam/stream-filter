@@ -2,7 +2,7 @@
 
 ## 手机当前会议操作
 
-阶段二新增以下已配对接口，沿用主机/Origin/JSON校验。旧本机路径的权限及默认返回保持；不允许手机新建采集或选择音源。`/api/audio/pause`原实现未列入LOCAL_PATHS，不将此事实视为新的受限手机合同。
+手机接口沿用主机、Origin和JSON校验。手机不得新建采集或选择音源；`/ws/audio`、`/api/audio/pause`、`/api/audio/scope`、`/api/subtitle/import`、`/api/settings`、`/api/settings/key`、`/api/models`、`/api/asr/engine`、`/api/context`、`/api/strength`仅允许电脑本机访问。手机调节当前会议须使用下表专用接口，并提交当前会议与服务标识。
 
 | 接口 | 合同 |
 |---|---|
@@ -90,6 +90,7 @@ GET /api/themes返回[{id,name,description}]，资源位于static/themes/及asse
 |---|---|---|
 | GET /api/pairing/status | — | local、paired；公开 |
 | GET /api/pairing/addresses | — | 本机真实网络接口的局域网 URL；仅本机 |
+| GET /api/pairing/connection | — | 当前监听模式、网卡候选（interface/address/url）、guarded、can_generate；页面刷新按钮消费此响应，旧地址失效不沿用；仅本机 |
 | POST /api/pairing/token | {"base_url":"http://电脑局域网IP:8300"} | token、url、expires_in、qr_svg；仅本机，地址及端口必须属于当前服务 |
 | POST /api/pairing/redeem | {"token":"一次性令牌"} | paired；设置 HttpOnly、SameSite=strict 会话 cookie |
 | POST /api/pairing/logout | {} | 撤销当前设备凭据 |
@@ -97,6 +98,25 @@ GET /api/themes返回[{id,name,description}]，资源位于static/themes/及asse
 
 邀请默认有效 300 秒，生成新邀请会替换旧邀请，成功兑换后不可再次使用。
 二维码链接采用 `/pair#token=...`，令牌保留在 URL fragment，配对页面读取后清除地址中的令牌。
+
+### 自定义场景库
+
+场景保存在用户数据 `Preferences/scenes.json`，仅保存用户填写的名称、用途与更新时间；编辑或删除库记录不影响已归档会议（会议保存应用时的场景快照）。
+
+名称为去除首尾空白后的1–40字符字符串，用途为1–600字符字符串；创建与编辑采用相同限制，拒绝null、数字、未知字段及未知mode。mode仅接受learning/meeting。库文件同时保存最近一次成功应用的独立快照，重启恢复该快照；库中记录后续被编辑或删除也不改变快照。保存库记录不会自动应用。
+
+| 方法与路径 | 请求体 | 返回与权限 |
+|---|---|---|
+| GET /api/scenes | — | `{scenes:[{scene_id,name,description,mode,updated_at}]}`；仅本机 |
+| POST /api/scenes | {"name","description","mode"?} | 新建场景记录（scene_id 以 `scene-` 开头）；同名 409、超长或为空 422；仅本机 |
+| PATCH /api/scenes/{scene_id} | {"name"?,"description"?,"mode"?} | 更新后返回该记录；404 不存在；仅本机 |
+| DELETE /api/scenes/{scene_id} | {} | {"deleted":scene_id}；404 不存在；仅本机 |
+
+`POST /api/profile` 在 `learning`/`meeting` 之外接受 `{"profile":"custom","scene_id":"scene-…"}`：从场景库读取该记录并以其名称与用途生成话题判断输入，`mode` 决定行动项判断口径（默认 meeting）。应用前执行输入预算校验，超限或场景已删除时返回 404/422 且不部分修改当前场景；会议归档保存应用时刻的完整场景快照。
+
+`GET /api/state`与context_version事件的context新增可选`custom_scene_id`和`scene_snapshot`。自定义快照包含scene_id/name/description/mode/updated_at；内置场景快照为null。老客户端可忽略新增字段。`--data-dir`入口把Preferences放在指定数据目录下，未指定时使用用户数据根目录；不读取其他电脑的Preferences。
+
+`GET /api/version`供本机或已配对设备读取`{version:"0.3.1",build:7,api_revision:"0.3.1-scenes-1"}`。Mac和Windows从同一config/release.yaml读取发布标识，不包含目录、凭据或会议内容。
 设备会话默认有效 43200 秒；服务只保存凭据摘要，当前配对记录保存在内存，重启后需重新配对。
 HTTP 局域网连接没有传输加密；使用 HTTPS 时 cookie 同时标记 Secure。
 设备凭据失效后，SSE 发送 `pairing_required` 并结束连接，界面转到配对页面；
@@ -237,7 +257,7 @@ sentences按本场会议过滤，包含source_id、text、revised、revision、s
 
 ## 全文、媒体与场景
 
-客户端文件：桌面 `server/static/app.js`、`fulltext-view.js`；B 手机新增资源约定放在 `server/static/mobile/`，目前尚未实现。成功响应直接返回业务 JSON，没有统一的 code/data 包装；HTTP 错误使用 detail。JSON 写入请求必须声明 `Content-Type: application/json`。已配对设备可以读取全文、媒体和导出，打开文件、停止处理与场景切换仅供本机调用。
+客户端文件：桌面 `server/static/app.js`、`fulltext-view.js`；手机资源位于 `server/static/mobile/`，通过独立`/mobile`入口使用。成功响应直接返回业务JSON，没有统一的code/data包装；HTTP错误使用detail。JSON写入请求必须声明Content-Type: application/json。手机操作遵循限定会议的mobile接口权限；本机管理、原始采集与场景库管理保持本机限制。
 
 ### 原文事件 transcript
 
@@ -573,6 +593,6 @@ decision = router.decide("周五之前把报告发给我。", {"项目进度": "
 
 实际绑定信息由启动入口显式传给create_app；Windows入口使用与uvicorn相同host/port，且显式启用邀请限制。该入口仅本机或无适用网卡时生成邀请返回409；地址不在该监听覆盖的候选列表或端口不符返回422。候选仅已连接的IPv4局域网网卡，排除回环及169.254链路本地；带网卡原名称，不保证虚拟网卡或手机侧可达。局域网状态不能视为配对成功。
 
-旧入口未传信息时mode=unknown，旧`/api/pairing/status`、`/api/pairing/addresses`、邀请请求/响应及默认Mac行为保持不变；未知模式不从HTTP Host、客户端地址或网卡数量猜测。原Host/Origin、配对/本机限制保持。Windows新增限制只由该入口显式启用，不默认为所有平台启用。
+旧入口未传信息时mode=unknown，旧`/api/pairing/status`、`/api/pairing/addresses`及邀请请求/响应保持兼容；未知模式不从HTTP Host、客户端地址或网卡数量猜测。原Host/Origin、配对/本机限制保持。Mac桌面入口和Windows源码入口均显式报告实际监听信息并启用候选限制。
 
-桌面连接卡片按状态限制无效邀请，刷新和生成前重读；教程读取既有`/api/help/guide`的手机章节，不新增启动、重启或防火墙控制接口。标准教程与实际端口结合显示，重启必须先结束保存会议并重新配对。Mac桌面包仍仅本机。
+桌面连接卡片按状态限制无效邀请，刷新和生成前重读。点击刷新会清理旧二维码，只有一个候选时自动选择；多个候选保留仍有效的选择，地址变化时仅在原网卡有唯一候选时沿用。存在合法选择时，同次刷新生成新二维码；缺少唯一选择时提示用户。更新邀请不撤销已有设备会话。教程读取既有`/api/help/guide`的手机章节，不新增启动、重启或防火墙控制接口。Mac桌面包默认仅本机，显式--lan开放局域网配对。

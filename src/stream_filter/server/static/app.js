@@ -21,10 +21,14 @@ import { createTutorialOverlay, tutorialDone } from "./tutorial-overlay.js?v=uni
 import { createThemePicker, initThemeLink } from "./theme-switcher.js";
 import { initThemeFx } from "./theme-fx.js";
 import { createOnlineServices } from "./online-services.js";
+import { createSceneControls } from "./scenes.js";
+import { createTutorialMedia } from "./tutorial-media.js";
 import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const helpView = createHelpView();
+  createTutorialMedia();
+  const sceneControls = createSceneControls({onError: message => { $("scene-status").textContent = message; }});
   const pairingConnection = createPairingConnection({openHelp: () => navigate("help", "手机")});
   createOnlineServices();
   initThemeLink();
@@ -164,7 +168,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     if (state.analysis_backlog) renderBacklog(state.analysis_backlog);
     ruleVersion = state.context_version ?? state.version;
     $("rule-count").textContent = state.rules.length + " 条";
-    $("reading-profile").value = state.profile || "meeting";
+    sceneControls.update(state);
     $("rule-list").replaceChildren();
     const names = {topic: "相关性", density: "内容价值", action: "明确待办"};
     for (const rule of state.rules) {
@@ -248,11 +252,6 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
       $("show-summary").setAttribute("aria-pressed", String(name === "summary"));
     });
   }
-  $("reading-profile").addEventListener("change", async (event) => {
-    const response = await fetch("/api/profile", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({profile: event.target.value})});
-    if (!response.ok) { audioStatus((await response.json()).detail); return; }
-    audioStatus("阅读场景已更新，随后处理的内容使用新话题");
-  });
 
   $("btn-subtitle").addEventListener("click", async () => {
     const url = $("subtitle-url").value.trim();
@@ -487,7 +486,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
           liveLayout.sync(settings);
           $("strength").value = settings.strength;
           $("strength-value").textContent = settings.strength;
-          $("reading-profile").value = settings.profile;
+          sceneControls.update(settings);
           liveAudio.syncSettings(settings);
         }).catch(() => { $("context-status").textContent = "同步未完成，请重新读取服务状态。"; });
         break;
@@ -1542,7 +1541,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     renderTopics();
     $("strength").value = state.strength;
     $("strength-value").textContent = state.strength;
-    $("reading-profile").value = state.profile;
+    sceneControls.update(state);
     if (!state.summary_ready) {
       summary.textContent = "在线总结未启用。会议保存后可查看本地要点摘录；在线总结可在服务设置中开启。";
     }

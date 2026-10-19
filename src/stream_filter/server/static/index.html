@@ -248,6 +248,11 @@ try {
         <summary>阅读场景与话题</summary>
         <label for="reading-profile">阅读场景</label>
         <select id="reading-profile"><option value="learning">课堂学习</option><option value="meeting">会议讨论</option></select>
+        <button type="button" id="scene-new">新建场景</button>
+        <button type="button" id="scene-edit" disabled>编辑场景</button>
+        <button type="button" id="scene-delete" disabled>删除场景</button>
+        <button type="button" id="scene-apply">应用场景</button>
+        <p id="scene-status" role="status">选择或编辑记录后，点击“应用场景”用于后续内容。</p>
         <form id="context-form">
           <label for="context-focus">本次内容与关注要点<input type="text" id="context-focus" placeholder="例如：数据库原理，关注函数依赖、定义与例题"></label>
           <label for="context-terms">术语与纠正提示<input type="text" id="context-terms" placeholder="例如：部分函数依赖，X→Y，主属性"></label>
@@ -302,6 +307,13 @@ try {
     <div class="help-heading"><div><p class="help-kicker">声页使用手册</p><h1>让每场讨论留下清楚的记录</h1><button id="help-home">使用帮助</button><button id="help-components">组件与下载</button><button id="help-changes">功能更新</button></div>
       <label for="help-search">查找功能<input id="help-search" type="search" placeholder="搜索录制、校对、文件夹…"></label><button id="help-tour">播放操作演示</button></div>
     <p id="help-status" role="status">正在读取内嵌教程</p>
+    <details class="card" id="tutorial-media">
+      <summary>界面入口演示</summary>
+      <p>依次展示会前准备、设置、手机连接、其他输入、文件导入和更多菜单。详细操作与平台差异请阅读下方教程。</p>
+      <img id="tutorial-preview" src="/static/tutorial/prepare.png" alt="会前准备页面，播放后依次展示各功能入口" width="960" height="600" loading="lazy">
+      <button id="tutorial-play" type="button" aria-pressed="false">播放演示</button>
+      <p>暂停后显示准备页。开启系统“减少动态效果”时也由你手动播放。</p>
+    </details>
     <div class="help-layout"><nav id="help-toc" aria-label="教程目录"></nav><article id="help-article"></article></div>
   </section>
   <section id="settings-page" class="workspace-page" hidden aria-label="服务设置">
@@ -369,6 +381,17 @@ try {
   </footer>
 </div>
 <div id="tutorial-root"></div>
+<dialog id="scene-dialog" aria-labelledby="scene-dialog-title">
+  <form id="scene-form">
+    <h2 id="scene-dialog-title">新建场景</h2>
+    <label class="setting-field">场景名称<input id="scene-name" required maxlength="40"></label>
+    <label class="setting-field">用途说明<textarea id="scene-description" required maxlength="600" rows="5"></textarea></label>
+    <label class="setting-field">待办判断方式<select id="scene-mode"><option value="meeting">会议任务与交付</option><option value="learning">学习任务与作业</option></select></label>
+    <p id="scene-form-error" role="alert"></p>
+    <button id="scene-save" type="submit">保存记录</button>
+    <button id="scene-cancel" type="button">取消</button>
+  </form>
+</dialog>
 <div id="theme-fx-root" aria-hidden="true"></div>
 <script src="/static/vendor/marked.js"></script>
 <script type="module" src="/static/app.js?v=unified-input-5"></script>

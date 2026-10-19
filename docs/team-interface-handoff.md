@@ -2,6 +2,14 @@
 
 公共源码版本为0.3.1。完整字段、权限、错误及事件以[api.md](api.md)和[实时修订接口](实时修订接口.md)为准，工作顺序统一读取[开发计划](development-plan.md)。接口文档存在不代表消费端已经完成集成测试。
 
+## 两平台发布与兼容
+
+共享服务、页面、场景和事件保持同一份源码；Mac与Windows分别构建并记录实际验收结果。发布标识来自config/release.yaml，GET /api/version返回version/build/api_revision。Mac打包脚本核对项目版本并据此生成Info.plist；Windows构建由Windows端维护，本仓库当前仅提供其源码服务入口。Mac安装包不能作为Windows可执行产物。双方交接提供同一源码标识与接口标识、依赖版本、产物校验值及未验收项。
+
+新增场景CRUD及完整快照均属共享实现，管理接口仅本机；手机不得直接调用这些管理接口。旧learning/meeting参数继续有效。界面保存库记录与应用分开，重启恢复最近应用快照，历史上下文不随库编辑变化。显式--data-dir同时指定Preferences、会议与录音目录。配对刷新在有效地址确定时同次更新二维码，不撤销已配对会话。
+
+Laya长正文按真实token预算无损切分，每批仍经过当前决策模式。混合模式保留逐批兜底、真实引擎说明和用量；正文预算报错来自本地输入检查。界面及教程媒体使用相对资源，进入wheel和平台包；本机模型软链、密钥、用户数据、私人录音和内部检查记录均不得交付。Windows指定软件采集、原生麦克风及原生小窗仍须分别声明能力和验收，不能由共享页面推定。
+
 ## 0.3.1接入要求
 
 macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前先交付源码PR，B据此继续Windows和手机适配，A负责共享接口与后续集成；不追加另一台Mac验收条件。交接排除安装包、本地模型、密钥、私人录音及内部开发记录。
@@ -26,13 +34,13 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 |---|---|---|
 | 系统声音 | macOS 捕获、应用选择、权限与桌面接入 | Windows WASAPI 捕获、设备选择、Windows 实测；按应用捕获需单独声明能力 |
 | 实时处理 | 音频输入管理、ASR、Laya、时间与积压测量 | 交付符合公共音频格式的采集模块和启停说明 |
-| 界面 | 整体视觉规范、桌面工作区、当前句与全文 | 手机界面、PWA、扫码与手机实机验收 |
+| 界面 | 整体视觉规范、桌面工作区、当前句与全文 | 手机网页、扫码与手机实机验收；公共桌面布局改动提交独立需求及前后对照 |
 | 质量与纪要 | 会话倾向、识别评测、摘要适配与来源校验 | Windows 和手机展示与真实平台测试记录 |
 | 数据与服务 | 历史、收藏、账号、公共服务接口和整体集成 | 按正式接口消费数据，报告接口需求 |
 
 ## 写入范围
 
-手机阶段二经用户批准的接入包括限定当前会议的mobile控制/设置/校对路由，app.py复用原业务回调及原来源续录，桌面app.js/live-audio.js/recognition-context.js接收设置通知并保留未提交输入。旧LOCAL_PATHS、Mac入口、默认配置与旧返回语义保持。共享变化同时影响两平台，Windows/手机实测与Mac实机回归分别记录；不把新增合同当作Mac或ASR/M1验收完成。
+手机接入包括限定当前会议的mobile控制、设置和校对路由，复用原业务回调及原来源续录。电脑管理及原始采集接口仅允许本机访问，具体路径见api.md；Mac默认仅本机访问，显式--lan开放配对。共享变化同时影响两平台，Windows、手机与Mac实际验收分别记录，不能以接口实现代替真实平台测试。
 
 A 修改 `pipeline.py`、`server/app.py`、`server/auth.py`、`asr/engine.py`、配置、依赖声明与 `docs/api.md`。A 维护桌面 `index.html`、`app.js`、`fulltext-view.js` 和公共样式。
 
@@ -44,11 +52,11 @@ B 修改 `platforms/windows/audio.py` 及 Windows 测试；手机新增页面与
 
 | 接口 | 当前事实 | 尚缺 |
 |---|---|---|
-| 系统音频源 | `platforms/base.py` 定义 `AudioSource`，`platforms/factory.py` 选择平台；Mac 实现在 `platforms/macos/audio.py`，沿用 start/chunks/request_stop/async close 和 16kHz 单声道 PCM16 little-endian | Windows 源尚未接入；结构迁移不等于平台实际验收 |
+| 系统音频源 | `platforms/base.py` 定义 `AudioSource`，`platforms/factory.py` 选择平台；Mac 实现在 `platforms/macos/audio.py`，Windows WASAPI 实现在 `platforms/windows/audio.py`；输出16kHz单声道PCM16 little-endian | Windows当前仅支持输出设备混音，尚不支持指定软件采集；此需求由Windows端开发并独立实测 |
 | macOS采集 | Core Audio指定应用进程或硬件麦克风；不提供全系统声音选项；同一浏览器多个标签页属于一个应用来源 | 软件隔离、即时性、人工准确率与长时间会议仍待验收；Windows模块仍须独立交付 |
 | SSE / WebSocket 事件 | 配对、续传、transcript、decision、summary、保存进度及编号关系见api.md | B 消费端未验收 |
 | 录音与全文 | 桌面基准已有 `/api/transcript`、媒体回听、原文导出、场景切换 | 不代表 Windows 包或手机端已经包含这些接口 |
-| 手机连接 | 通用服务具有配对通道；当前桌面包仅监听环回地址和动态端口 | 尚未开放桌面包的局域网访问，不能据此认定手机已能连接 |
+| 手机连接 | Mac与Windows入口均支持显式`--lan`；Mac可指定`--port`，默认仍仅本机访问 | 实体手机、跨设备防火墙、锁屏和长会议须单独验收 |
 | 直播输入控制 | 浏览器音频通过 `/ws/audio`；文件通过 `/api/file`；来源、权限与持续监听使用 `/api/audio/sources`、`/api/audio/permission`、`/api/audio/live` 和 `/api/audio/stop` | Mac 支持应用/麦克风；Windows 支持 WASAPI 输出混音；来源选择与录制仅本机操作，字段见 `api.md` |
 
 Windows WASAPI 接入：sources 返回 capabilities 与 outputs，只有 system 输出混音可用；start/scope 采用 `{source:"system",device_index?:非负整数}`，不把设备索引塞入应用 pid。省略索引在请求时固定默认输出，重连不静默换设备；页面显示默认或指定输出。Mac application/microphone 原合同和响应不变。双方字段定义以 `api.md` 为准，Mac 实机回归与 ASR/M1 质量验收仍需独立完成。

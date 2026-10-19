@@ -18,6 +18,6 @@ test("the in-app guide uses the shared chapter, server platform and actual port"
   assert.match(windows,/--lan --port 8427/); assert.match(windows,/暂停中的会议也要先结束/);
   assert.match(windows,/原来的端口、模型目录和数据目录/); assert.doesNotMatch(windows,/### Mac/);
   const mac = connectionGuide(guide,{server_platform:"macos",port:9421});
-  assert.match(mac,/当前Mac桌面包仅监听/); assert.doesNotMatch(mac,/scripts\/windows/);
+  assert.match(mac,/默认启动仅允许本机访问/); assert.match(mac,/--lan --port 9421/); assert.doesNotMatch(mac,/scripts\/windows/);
   assert.match(mac,/网关/); assert.match(mac,/同一个可互通网络/);
 });

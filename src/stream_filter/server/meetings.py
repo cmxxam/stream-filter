@@ -373,6 +373,10 @@ class MeetingStore:
     # ---------- 会议读取与修改 ----------
 
     @synchronized
+    def check_access(self, meeting_id: str, password: str | None = None) -> None:
+        self._check_password(self._meeting_dir(meeting_id), password)
+
+    @synchronized
     def get(self, meeting_id: str, password: str | None) -> dict:
         meeting_dir = self._meeting_dir(meeting_id)
         self._check_password(meeting_dir, password)

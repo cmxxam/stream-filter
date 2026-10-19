@@ -88,7 +88,12 @@ export function createLiveWorkspace({navigate, locate}) {
   });
   function setReaderText(id, text) {
     const element = $(id);
-    if (readerHasSelection()) {
+    if (element.textContent === text) { pendingReaderText.delete(id); return; }
+    const selection = window.getSelection();
+    const selectedElement = selection && !selection.isCollapsed &&
+      Array.from({length: selection.rangeCount}, (_, index) => selection.getRangeAt(index))
+        .some(range => range.intersectsNode(element));
+    if (selectedElement) {
       pendingReaderText.set(id, text);
       return;
     }

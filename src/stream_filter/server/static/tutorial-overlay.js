@@ -100,7 +100,7 @@ export function createTutorialOverlay() {
     document.dispatchEvent(new CustomEvent("workspace-tour-step", {detail: step.reveal || {}}));
     const target = document.querySelector(step.selector);
     if (raf !== null) cancelAnimationFrame(raf);
-    if (!target) {
+    if (!target || !target.getClientRects().length) {
       hole.hidden = true;
       leader.hidden = true;
       card.classList.add("tour-center");

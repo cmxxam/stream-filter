@@ -36,7 +36,14 @@ from stream_filter.asr.online import (
 )
 from stream_filter.asr.recheck import AudioRechecker, AudioRecheckError
 from stream_filter.asr.whisper_live import WhisperLiveSession
-from stream_filter.config import REPO_ROOT, data_root, load_config, resolve, save_user_env_value
+from stream_filter.config import (
+    REPO_ROOT,
+    data_root,
+    load_config,
+    load_yaml,
+    resolve,
+    save_user_env_value,
+)
 from stream_filter.decision.cascade_router import ACTION_INSTRUCTIONS, LEARNING_ACTION_INSTRUCTIONS
 from stream_filter.decision.hybrid_engine import HybridCascadeRouter
 from stream_filter.decision.jev_engine import JevCascadeRouter, JevEngine
@@ -93,6 +100,7 @@ from stream_filter.server.response_policy import (
     response_policy,
 )
 from stream_filter.server.rolling_minutes import RollingMinutes
+from stream_filter.server.scenes import SceneCreate, ScenePatch, SceneStore
 from stream_filter.server.subtitle_import import SubtitleError, import_subtitles
 from stream_filter.state.topic_tracker import TopicTracker
 
@@ -468,7 +476,35 @@ def create_app(
     engine = LayaEngine.from_config(config)
     engine.load()
 
+    scenes = SceneStore(Path(config.get("preferences_directory", data_root("Preferences"))))
+    config["session"].setdefault("meeting_topics", dict(config["session"]["topics"]))
+
+    def profile_spec(profile_name, snapshot=None):
+        if profile_name == "custom":
+            return {snapshot["name"]: snapshot["description"]}, snapshot["mode"]
+        if profile_name == "learning":
+            return {
+                "课程内容": "当前视频中的知识讲解、实际操作步骤、制作方法、原理、示范、例题和学习要求"
+            }, "learning"
+        return dict(config["session"]["meeting_topics"]), "meeting"
+
+    selected = scenes.selection()
+    if selected is not None:
+        snapshot = selected["snapshot"]
+        topics, mode = profile_spec(selected["profile"], snapshot)
+        config["session"].update(
+            {
+                "profile": selected["profile"],
+                "topics": topics,
+                "custom_scene_id": snapshot["scene_id"] if snapshot else None,
+                "scene_snapshot": snapshot,
+                "action_instructions": LEARNING_ACTION_INSTRUCTIONS
+                if mode == "learning"
+                else ACTION_INSTRUCTIONS,
+            }
+        )
     pipeline = FilterPipeline(config, engine, summarizer)
+    pipeline.router.validate_context(pipeline.tracker.topics, pipeline.capture_context())
     asr = WhisperLiveSession(config["asr"])
     file_asr = FileTranscriber(config["asr"])
     file_tasks: set[asyncio.Task] = set()
@@ -1322,6 +1358,10 @@ def create_app(
     @app.get("/")
     async def index():
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/api/version")
+    async def version():
+        return load_yaml(REPO_ROOT / "config/release.yaml")
 
     @app.get("/api/help/{document}")
     async def help_document(document: str):
@@ -3283,34 +3323,51 @@ def create_app(
             headers={"Content-Disposition": 'attachment; filename="meeting.md"'},
         )
 
+    @app.get("/api/scenes")
+    async def scenes_list():
+        return {"scenes": scenes.all()}
+
+    @app.post("/api/scenes")
+    async def scenes_create(body: SceneCreate):
+        return scenes.save(body)
+
+    @app.patch("/api/scenes/{scene_id}")
+    async def scenes_update(scene_id: str, body: ScenePatch):
+        return scenes.save(body, scene_id)
+
+    @app.delete("/api/scenes/{scene_id}")
+    async def scenes_delete(scene_id: str):
+        scenes.delete(scene_id)
+        return {"deleted": scene_id}
+
     @app.post("/api/profile")
     async def profile(body: dict):
         if file_tasks or audio_lock.locked():
             raise HTTPException(status_code=409, detail="请先停止音频，再修改阅读场景")
-        profiles = {
-            "learning": {
-                "课程内容": "当前视频中的知识讲解、实际操作步骤、制作方法、原理、示范、例题和学习要求"
-            },
-            "meeting": config["session"].get("meeting_topics", config["session"]["topics"]),
-        }
-        if body.get("profile") not in profiles:
+        if body.get("profile") not in {"learning", "meeting", "custom"}:
             raise HTTPException(status_code=422, detail="阅读场景无效")
+        scene = scenes.get(body.get("scene_id")) if body["profile"] == "custom" else None
+        selected_topics, selected_mode = profile_spec(body["profile"], scene)
         instruction = (
-            LEARNING_ACTION_INSTRUCTIONS if body["profile"] == "learning" else ACTION_INSTRUCTIONS
+            LEARNING_ACTION_INSTRUCTIONS if selected_mode == "learning" else ACTION_INSTRUCTIONS
         )
         pipeline.router.validate_context(
-            profiles[body["profile"]],
+            selected_topics,
             {
                 **pipeline.capture_context(),
                 "profile": body["profile"],
                 "action_instructions": instruction,
             },
         )
+        scenes.select(body["profile"], scene)
         config["session"]["profile"] = body["profile"]
-        pipeline.tracker = TopicTracker(profiles[body["profile"]])
-        pipeline.router.action_instructions = (
-            LEARNING_ACTION_INSTRUCTIONS if body["profile"] == "learning" else ACTION_INSTRUCTIONS
+        config["session"]["topics"] = dict(selected_topics)
+        config["session"]["scene_snapshot"] = copy.deepcopy(scene)
+        config["session"]["custom_scene_id"] = (
+            body.get("scene_id") if body["profile"] == "custom" else None
         )
+        pipeline.tracker = TopicTracker(selected_topics)
+        pipeline.router.action_instructions = instruction
         pipeline.context_changed()
         pipeline.bus.publish({"type": "topics", "topics": pipeline.tracker.topics})
         pipeline.bus.publish({"type": "topic_switch", "to": pipeline.tracker.current})
@@ -3353,7 +3410,7 @@ def create_app(
             or active_meeting["id"] != body.meeting_id
         ):
             raise HTTPException(409, "当前会议已变化，请重新读取")
-        meetings.get(body.meeting_id, None)
+        meetings.check_access(body.meeting_id)
         if file_tasks:
             raise HTTPException(409, "电脑正在处理其他音频任务")
 
@@ -3371,7 +3428,7 @@ def create_app(
         readable = active
         if active:
             try:
-                meetings.get(active_meeting["id"], None)
+                meetings.check_access(active_meeting["id"])
             except MeetingError:
                 readable = False
         ready = bool(readable and paused and not busy)
@@ -3403,6 +3460,8 @@ def create_app(
             "run_id": live.status.get("run_id"),
             "strength": pipeline.state()["strength"],
             "profile": pipeline.state()["profile"],
+            "custom_scene_id": pipeline.state()["custom_scene_id"],
+            "scene_snapshot": pipeline.state()["scene_snapshot"],
             "focus": context["focus"],
             "terminology": config["asr"].get("init_prompt", ""),
             "response": config.get("response_policy")

@@ -155,6 +155,11 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         child.executableURL = resource.appendingPathComponent("Runtime/StreamFilterRuntime")
         let provider = mode.indexOfSelectedItem == 1 ? "off" : "api"
         child.arguments = ["--mode", provider]
+        if CommandLine.arguments.contains("--lan") { child.arguments! += ["--lan"] }
+        if let position = CommandLine.arguments.firstIndex(of: "--port") {
+            precondition(position + 1 < CommandLine.arguments.count, "端口参数缺少数值")
+            child.arguments! += ["--port", CommandLine.arguments[position + 1]]
+        }
         if let position = CommandLine.arguments.firstIndex(of: "--data-dir") ?? CommandLine.arguments.firstIndex(of: "--content-test") {
             precondition(position + 1 < CommandLine.arguments.count, "内容检查需要独立的数据目录")
             child.arguments! += ["--data-dir", CommandLine.arguments[position + 1]]
