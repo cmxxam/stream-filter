@@ -538,3 +538,26 @@ decision = router.decide("周五之前把报告发给我。", {"项目进度": "
 
 完整链路（含 ASR、缓冲、摘要）见 `stream_filter.pipeline.FilterPipeline`，
 `stream_filter.cli` 是最小用法示例。
+
+
+## 手机历史与会后回顾
+
+`/api/mobile/history`沿用现有配对及Origin检查。以下均为新增手机合同，不改变旧`/api/meetings`、本机控制或Mac默认返回语义。
+
+| 方法与路径 | 请求／结果 |
+|---|---|
+| GET `/api/mobile/history` | `{topics}`，无磁盘root；锁定文件夹默认隐藏会议 |
+| POST `/api/mobile/history/topics/{name}/access` | `{password}`；验证已有密码并返回目录，保持锁文件 |
+| POST `/api/mobile/history/{id}/read` | `{password?}`；返回id、白名单meta、in_progress、sentences、全部rolling_summaries、summary、structure、translations、audio和editable |
+| PUT `/api/mobile/history/{id}/transcript/{source_id}` | `{text,expected_revision}`；仅已归档会议的一条现有原句；复用原会议修订/重判，保留ASR原稿与冲突保护 |
+| GET `/api/mobile/history/{id}/audio/{name}` | 仅该会议登记音频，支持Range；无自动播放或逐句定位 |
+| POST `/api/mobile/history/{id}/export` | `{password?}`；下载指定会议已保存Markdown，UTF-8附件名 |
+| POST `/api/mobile/history/forget` | `{}`；清理当前访问身份的临时密码上下文 |
+
+详情读取不保存、不触发生成；当前会议已确认内存修订按source_id合并，历史查看不更换pipeline采集目标。归档编辑返回409表示会议仍在进行/未归档或版本冲突；不存在的原句404，资料密码/访问失败403，未配对401。错误不自动重试写操作。
+
+密码只通过JSON提交，音频URL不含密码。服务内存上下文绑定现有配对身份和会议/文件夹，最长15分钟、容量128，页面返回实时/退出时清理；每次读取仍校验实际锁。撤销配对后原身份不能读取；服务重启或新配对重新验证。该访问不删除锁、不提供新增/取消锁或资料删除接口。响应标记no-store，不在浏览器持久存储会议正文或密码。
+
+原句判断按当前修订版本选择；引用优先source_ids/evidence.source_id，旧source_seqs必须唯一映射到对应决策来源，归属不明不猜测。校对不自动重写已有小结/总结，过期内容标记待核对。缺少结构/译文时如实显示，不调用在线生成。
+
+手机归档保存若仍复用当前运行的修订队列，会等待该队列完成并再次保存受影响原句，确保确认后可读到已落盘判断；仅新增手机回调采用此收尾，旧桌面接口保持原行为。手机导出复用原Markdown渲染前按当前修订筛选判断，并添加校订/ASR原稿/旧小结总结的版本说明；旧导出接口不变。

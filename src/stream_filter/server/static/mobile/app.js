@@ -1,5 +1,6 @@
-import {createControls} from "./controls.js?v=mobile-controls-3";
-import {CompanionState, decisionFor} from "./state.js?v=mobile-controls-3";
+import {createHistory} from "./history.js?v=mobile-history-3";
+import {createControls} from "./controls.js?v=mobile-history-3";
+import {CompanionState, decisionFor} from "./state.js?v=mobile-history-3";
 
 const $ = id => document.getElementById(id);
 const state = new CompanionState();
@@ -7,6 +8,8 @@ let stream, loading = false, buffered = [], refreshAgain = false, leaving = fals
 let following = true, selected = null, renderedMeeting = null;
 const nodes = new Map();
 const controls = createControls({state,refresh,requirePairing});
+const archive = createHistory({state,controls,onLive:render,requirePairing});
+let restoredView = false;
 const states = {idle:"等待电脑开始录制",starting:"正在准备识别模型",listening:"正在录制",reconnecting:"电脑正在恢复声音连接",switching:"正在切换声音来源",stopping:"正在处理末尾发言",stopped:"录制已停止",error:"录制异常"};
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -28,9 +31,12 @@ function showError(message) { $("error").hidden = !message; $("error").textConte
 function followButton() { $("follow").textContent = following ? "停止跟随" : "返回最新"; $("follow").setAttribute("aria-pressed", String(following)); }
 function renderStatus() {
   controls.render();
+  archive.snapshot();
   const meeting = state.meeting;
-  $("meeting-title").textContent = meeting?.name || (meeting?.readable === false ? "会议暂不可读" : "等待会议");
-  if (meeting?.readable === false) {
+  if (archive.isLive()) $("meeting-title").textContent = meeting?.name || (meeting?.readable === false ? "会议暂不可读" : "等待会议");
+  if (!archive.isLive()) {
+    archive.snapshot();
+  } else if (meeting?.readable === false) {
     $("meeting-state").textContent = "请在电脑检查会议或文件夹的锁定与访问状态。";
   } else if (!meeting) {
     $("meeting-state").textContent = "等待电脑开始会议，手机将自动显示本场内容。";
@@ -114,10 +120,11 @@ function render() {
 }
 function requirePairing() {
   if (leaving) return;
-  leaving=true; stream?.close(); buffered=[]; state.load({sentences:[]}); render();
+  leaving=true; archive.clear(); controls.clear(); stream?.close(); buffered=[]; state.load({sentences:[]}); render();
   location.replace("/pair?target=mobile");
 }
 function consume(event) {
+  archive.event(event);
   const action=state.apply(event);
   if (action==="snapshot") { render(); refresh(); }
   else if (action==="render") render();
@@ -137,6 +144,7 @@ async function refresh() {
     const pending=buffered; buffered=[];
     for (const event of pending) if (state.apply(event)==="snapshot") refreshAgain=true;
     render();
+    if (!restoredView) {restoredView=true;archive.restore();}
   } catch (error) { if (!leaving) showError(error.message); }
   finally {
     loading=false;
@@ -168,4 +176,5 @@ $("logout").onclick=async()=>{
 };
 document.addEventListener("visibilitychange",()=>{if(!document.hidden) refresh();});
 window.addEventListener("online",()=>refresh());
+window.addEventListener("beforeunload", event => {if(!leaving && (controls.hasDrafts() || archive.hasDrafts())) {event.preventDefault();event.returnValue="";}});
 connect();

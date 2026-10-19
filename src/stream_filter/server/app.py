@@ -76,6 +76,7 @@ from stream_filter.server.events import create_event_router
 from stream_filter.server.live_audio import LiveAudioSession
 from stream_filter.server.meetings import MeetingError, MeetingStore
 from stream_filter.server.mobile import create_mobile_router
+from stream_filter.server.mobile_history import create_mobile_history_router
 from stream_filter.server.model_store import ModelStore
 from stream_filter.server.pairing import PairingManager, create_pairing_router
 from stream_filter.server.quality import (
@@ -3410,6 +3411,32 @@ def create_app(
     app.include_router(
         create_mobile_router(
             pipeline, live, meetings, lambda: active_meeting, STATIC_DIR, _mobile_operations
+        )
+    )
+
+    async def _mobile_history_edit(meeting_id, source_id, text, expected_revision, password):
+        result = await meeting_transcript_update(
+            meeting_id,
+            TranscriptUpdate(
+                password=password,
+                sentences=[
+                    TranscriptRevision(
+                        source_id=source_id, text=text, expected_revision=expected_revision
+                    )
+                ],
+            ),
+        )
+        # The last archived meeting can still use the live revision queue. Persist
+        # its completed decisions before the phone reads or exports saved data.
+        if pipeline.current_meeting_id == meeting_id:
+            await pipeline.drain()
+            if pipeline.current_meeting_id == meeting_id:
+                _save_changed_sources([source_id])
+        return result
+
+    app.include_router(
+        create_mobile_history_router(
+            pipeline, meetings, pairing, lambda: active_meeting, _mobile_history_edit
         )
     )
 

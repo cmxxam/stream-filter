@@ -117,3 +117,61 @@ async def test_mobile_current_meeting_controls_and_original_contract(monkeypatch
         )
         assert result.status_code == 409, result.text
         assert app.state.pipeline.transcript()[-1]["text"] == "original"
+
+
+@pytest.mark.asyncio
+async def test_phone_archived_current_revision_persists_completed_analysis(monkeypatch, tmp_path):
+    # Contract regression using supplied text and the real queue/store, not audio acceptance.
+    import json
+
+    from stream_filter.asr.engine import AsrEvent
+
+    config = load_config()
+    config["models_directory"] = str(REPO_ROOT / "models")
+    config["meetings_directory"] = str(tmp_path / "meetings")
+    config["asr"]["recording_directory"] = str(tmp_path / "recordings")
+    app = server_app.create_app(config, enable_summary=False)
+    live, pipeline = app.state.live, app.state.pipeline
+    monkeypatch.setattr(
+        server_app, "system_output", AsyncMock(return_value={"index": 18, "name": "Headphones"})
+    )
+    monkeypatch.setattr(server_app, "validate_audio_source", lambda source: None)
+
+    async def start(pid, name, source, offset=0, **options):
+        live.selection = (pid, name, source)
+        live.capture_options = options
+        live.status.update(state="listening", run_id="test-text-only")
+
+    async def stop(*, wait=True):
+        live.status["state"] = "stopped"
+        await live.on_finished()
+
+    live.start, live.stop = start, stop
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8301"
+        ) as local,
+    ):
+        assert (await local.post("/api/audio/live", json={"source": "system"})).status_code == 202
+        await pipeline.push_asr_event(
+            AsrEvent(kind="line", text="原句测试。", start=0, end=3, final_sentence=True)
+        )
+        await pipeline.finish_input()
+        assert (await local.post("/api/audio/stop", json={})).status_code == 200
+        mid = pipeline.current_meeting_id
+        revised = "修订后的测试句子。"
+        response = await local.put(
+            f"/api/mobile/history/{mid}/transcript/1",
+            json={"text": revised, "expected_revision": 0},
+        )
+        assert response.status_code == 200, response.text
+        path = next((tmp_path / "meetings").rglob("transcript.json"))
+        row = json.loads(path.read_text(encoding="utf-8"))["sentences"][0]
+        assert row["text"] == "原句测试。" and row["revised"] == revised and row["revision"] == 1
+        current = [
+            item for item in row["decisions"] if item.get("source_revisions", {}).get("1") == 1
+        ]
+        assert current and current[-1]["text"] == revised
+        exported = (await local.post(f"/api/mobile/history/{mid}/export", json={})).text
+        assert str(current[-1]["density"]) in exported and "原稿已变化" in exported

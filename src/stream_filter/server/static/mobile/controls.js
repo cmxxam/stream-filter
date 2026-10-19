@@ -69,7 +69,7 @@ export function createControls({state, refresh, requirePairing}) {
   for (const action of ["pause","resume"]) $("meeting-"+action).onclick = () => perform(action, {...target(),run_id:state.live.run_id});
   $("meeting-stop").onclick = () => {
     confirmation = {...target(),run_id:state.live.run_id};
-    $("stop-confirm-name").textContent = `结束并保存“${state.meeting?.name}”？`;
+    $("stop-confirm-name").textContent = `结束并保存“${state.meeting?.name}”？${drafts.size ? " 还有未保存校对，结束后请进入本场记录继续保存。" : ""}`;
     $("stop-confirm").hidden = false;
   };
   $("cancel-stop").onclick = () => { confirmation = null; $("stop-confirm").hidden = true; };
@@ -134,5 +134,10 @@ export function createControls({state, refresh, requirePairing}) {
     } catch (error) { message("correction-status",error.message+" 草稿已保留，请载入最新版本后核对。"); }
     finally { busy = false; await refresh(); render(); }
   };
-  return {render, inspect, refresh:readSettings};
+  return {render, inspect, refresh:readSettings,
+    hasDrafts: () => drafts.size > 0 || dirty.size > 0,
+    clear: () => {drafts.clear();dirty.clear();$("correction-text").value="";},
+    draftFor: (meetingId, sourceId) => [...drafts.entries()].find(([key]) => key.endsWith(`/${meetingId}/${sourceId}`))?.[1],
+    clearDraft: (meetingId, sourceId) => { for (const key of drafts.keys()) if (key.endsWith(`/${meetingId}/${sourceId}`)) drafts.delete(key); }
+  };
 }

@@ -137,7 +137,7 @@ class MeetingStore:
 
     # ---------- 目录浏览 ----------
 
-    def topics(self) -> list[dict]:
+    def topics(self, *, passwords: dict[str, str] | None = None) -> list[dict]:
         result = []
         for topic_dir in sorted(self.root.iterdir()):
             if not topic_dir.is_dir() or topic_dir.is_symlink() or topic_dir.name.startswith("."):
@@ -164,10 +164,25 @@ class MeetingStore:
                     }
                 )
             locked = self._locked(topic_dir)
+            granted = locked and passwords is not None and topic_dir.name in passwords
+            if granted:
+                self._check_password(topic_dir, passwords[topic_dir.name])
             result.append(
-                {"name": topic_dir.name, "locked": locked, "meetings": [] if locked else meetings}
+                {
+                    "name": topic_dir.name,
+                    "locked": locked,
+                    "meetings": [] if locked and not granted else meetings,
+                }
             )
         return result
+
+    @synchronized
+    def read_topic(self, name: str, password: str | None) -> dict:
+        directory = self._topic_dir(name)
+        self._check_password(directory, password)
+        return next(
+            item for item in self.topics(passwords={name: password or ""}) if item["name"] == name
+        )
 
     def create_topic(self, name: str) -> dict:
         topic = sanitize(name, DEFAULT_TOPIC)
