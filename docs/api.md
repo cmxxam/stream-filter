@@ -1,5 +1,20 @@
 # 接口协议
 
+## 手机当前会议操作
+
+阶段二新增以下已配对接口，沿用主机/Origin/JSON校验。旧本机路径的权限及默认返回保持；不允许手机新建采集或选择音源。`/api/audio/pause`原实现未列入LOCAL_PATHS，不将此事实视为新的受限手机合同。
+
+| 接口 | 合同 |
+|---|---|
+| GET /api/mobile/settings | 只读，返回session_id、当前活动meeting_id、run_id、strength、profile、focus、terminology、response及capabilities；无活动会议不提供操作能力 |
+| POST /api/mobile/control | `{session_id,meeting_id,run_id,action}`；action仅pause/resume/stop，额外字段拒绝。只操作当前live，resume沿用服务保存的原来源；成功返回最新设置/能力，不表示最终保存完成 |
+| POST /api/mobile/settings | `{session_id,meeting_id,group,value}`；group为strength/context/profile/response；每次只应用一组，返回实际值。strength为0–100整数；context仅focus/terminology；profile仅profile；response仅preset/max_wait_s/rolling_summary_s，范围沿用既有合同 |
+| PUT /api/mobile/transcript/{source_id} | `{session_id,meeting_id,text,expected_revision}`；仅当前活动会议在本进程中的稳定原句。原始text保留，修订写revised；返回修订版本与排队状态，判断随后由decision发布 |
+
+capabilities包含read、local_reading_preferences、control、pause、resume、stop、settings、restricted_settings、revise、reason。它们描述当前状态，提交时仍重新校验；不能只凭paused标志判断尾句/保存已完成。受限参数需已暂停、采集任务和音频锁/分析均空闲。校对仍遵守访问锁、session与revision；服务重启后历史记录不视为可恢复采集。
+
+手机控制、设置或校对遇到错误使用既有HTTP/detail：未配对401，访问拒绝403，会议/采集段/状态/原句版本变化409，参数422。网络恢复不重发写操作。`mobile_settings_changed`为轻量通知，客户端重读设置与快照，桌面保留未提交草稿；已有strength/context_version等事件保留。完成状态以快照、meeting_saved和实际归档为准。
+
 原文版本检查、译文、人工总结和结构图编辑的字段、冲突及导出规则见[内容编辑接口](content-editing-api.md)。
 
 ## 实时响应与服务选择
@@ -35,7 +50,7 @@
 
 分类hybrid先运行Laya，低置信或超过laya_timeout_ms的choice/score题目交给配置的API重判，默认DeepSeek。任务仅读取当前句，课堂noul保持本地。details.engine_notes记录rescued、rescuer_model、laya_latency_ms、rescuer_latency_ms、total_ms及rescuer_error/rescuer_skipped。缺少凭据仍可本地运行；成功兜底的decision.latency_ms包含两段耗时。
 
-GET /api/themes返回[{id,name,description}]，资源位于static/themes/及assets/。GET /api/models条目增加role（engine/auxiliary）与recommended，installed单独表示安装状态。GET /api/device-profile返回platform、machine、chip、memory_gb和recommendations；GET /api/data-roots返回实际meetings、recordings、models、subtitles目录。
+GET /api/themes返回[{id,name,description}]，资源位于static/themes/及assets/。GET /api/models条目增加role（engine/auxiliary）与recommended，installed单独表示安装状态；顶层download_directory为新模型实际下载目录。GET /api/device-profile返回platform、machine、chip、memory_gb和recommendations；GET /api/data-roots返回meetings、recordings、models、subtitles目录，其中models在Mac默认入口保持原用户模型容器目录语义，不追加models子目录；Windows显式模型目录与download_directory一致。已安装权重可来自其他搜索目录。
 
 ## 过程小结
 
@@ -86,6 +101,18 @@ GET /api/themes返回[{id,name,description}]，资源位于static/themes/及asse
 HTTP 局域网连接没有传输加密；使用 HTTPS 时 cookie 同时标记 Secure。
 设备凭据失效后，SSE 发送 `pairing_required` 并结束连接，界面转到配对页面；
 WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15 秒后检查凭据。
+
+## 手机副屏入口
+
+独立页面为`/mobile`（也接受`/mobile/`）。未配对设备跳转`/pair?target=mobile`，原`/`首页仍为桌面工作区。
+
+`POST /api/pairing/token`增加可选`target: "mobile"`，生成`/pair?target=mobile#token=...`；省略时原链接及落地行为不变。配对页只识别固定mobile目标，其他查询值不能指定任意跳转地址。邀请、cookie、撤销和有效期沿用原合同。
+
+`GET /api/mobile/snapshot`仅本机或已配对设备可读，返回`session_id/cursor/meeting/live/sentences/current_preview/latest_minutes/saved/stats/capabilities`。meeting为当前会议；服务重启后没有当前会议时可读取最近可见的保存记录，无记录为null。受锁保护的记录返回`meeting: {id,readable:false}`且不返回原文、预览或小结。快照无保存、推理或生成副作用，不返回数据目录和凭据。
+
+sentences按本场会议过滤，包含source_id、text、revised、revision、start/end、speaker和decisions。判断按source_ids关联，source_revisions说明适用原稿版本。live仅包含录制状态与展示字段，analysis_backlog沿用实际积压信息；seconds为当前采集段时长，duration_s为已保存会议音频时长，不能无条件相加。saved为实际保存的句数、文件更新时间及结束状态；stats只统计本场原文，行动项显示以当前版本判断为准。
+
+手机先建立事件流并暂存事件，再加载快照；cursor对应快照内存复制时点，丢弃已覆盖事件后合并增量。重连、stream_gap或恢复前台重新加载；配对失效停止读取并清除手机视图。手机字号/阅读筛选只在客户端生效，本阶段没有开放新的远程录制和参数写入权限。实现与使用范围见[手机实时副屏](mobile-companion.md)。
 
 ## SSE：`GET /events`
 
@@ -259,7 +286,11 @@ decision 新增 `source_ids: array[int]`、`start: number|null`、`end: number|n
 
 ### POST /api/audio/stop
 
-请求 JSON `{}`，没有必填业务字段。返回 `stopped: bool`。停止当前文件或系统声音输入，等待正在进行的文件操作、末尾识别、逐句分析和资源关闭；不表示浏览器 `/ws/audio` 会话已经结束，浏览器输入需发送 finish。仅本机调用。
+请求 JSON `{}`，没有必填业务字段，原生输入原有响应保持兼容。也可传入可选 `meeting_id/capture_id`，任一指定标识与当前输入不一致时返回409，防止旧页面结束新会议。仅本机调用，手机不能直接调用。
+
+浏览器 `/ws/audio` 也可由此入口结束；首次返回 `{stopped:false,state:"stopping",input:{...}}` 表示已请求停止收音，尾句处理与保存继续进行。所有电脑页面通过 `input_status` 事件或快照查看进度，直到归档，不将该响应视为保存成功。原页面释放麦克风与连接；原有 `finish` 和断线收尾仍有效。保存失败保留会议、PCM和重试入口，同一接口可重试保存。浏览器输入本轮不支持暂停续录。
+
+`GET /api/mobile/snapshot` 新增可选 `input`（空闲为null）：`kind` 为 `browser_microphone/live/file`，以及 `meeting_id/capture_id/name/state/seconds/can_pause/can_stop`；浏览器状态为starting/listening/stopping/processing/saving/completed/error，错误可带error。浏览器状态变化广播 `input_status`，同一capture_id下revision递增，用于避免迟到快照回退状态；不覆盖 `/api/audio/live` 的原生设备字段或语义。`seconds` 是本段采集时长。原有快照字段、锁保护和手机操作权限保持；新增状态不是手机控制授权。
 
 ### POST /api/profile
 
@@ -306,7 +337,9 @@ learning 使用课程话题与学习任务问题；meeting 使用会议话题与
 | GET /api/settings | 无 | {provider, model, key_configured, key_hint, summary_ready, summary_error}；密钥永不回显完整值 |
 | POST /api/settings/key | JSON {"api_key": "sk-…"} | {summary_ready, quality_available}；写入 ~/.stream-filter.env 并热启用，无需重启 |
 
-model 取值 sensevoice / laya-fp16 / laya-int8。sensevoice 从公网 GitHub 发布包下载（约 229MB，校验 host 拒绝私网与环回地址），laya 两个变体从 Hugging Face 拉取；打包环境的下载目录为 `~/Documents/Stream Filter/Models`（包内资源只读）。同一时间只允许一个下载任务，进行中再次请求返回 409；模型已安装返回 409；失败保留 error 与原因，不留半成品。
+model 支持的编号以 GET /api/models 为准。sensevoice 从公网 GitHub 发布包下载（约 229MB，校验 host 拒绝私网与环回地址），laya 两个变体从 Hugging Face 拉取。未配置时保留原用户模型目录布局；Windows 开发入口默认下载到仓库 `models/`，可通过 `--models-dir` 或启动配置 `models_directory` 指定模型目录，目录下直接使用 `asr/`、`fp16/` 等子目录。网页显示实际下载位置，暂不提供目录选择接口。Windows入口下载前检查目录可写性，失败保留具体目录与原因，不更改权限或自动切换位置。同一时间只允许一个下载任务，进行中再次请求返回 409；模型已安装返回 409。
+
+Windows入口通过`platforms/windows/models.py`显式注入目录写入预检查和代理兼容：内置固定 HTTPS 模型链接的下载兼容 `198.18.0.0/16` fake-IP 解析，使用完整链接匹配并保留 TLS 校验；其他私网、环回和链路本地地址仍拒绝。Mac默认入口保持原有严格下载校验且不运行本项预检查；例外不适用于用户输入的服务或字幕地址。
 
 engine 切换在音频处理中返回 409；切 sensevoice 时模型未安装返回 409 并提示先下载。切换会重建识别器，不影响已保留的转写。
 
@@ -476,8 +509,11 @@ structure还包含requests（本次实际请求数）、reused_requests、origin
 | GET /api/audio/live | 无 | 当前监听状态 |
 | POST /api/audio/live | JSON {"pid": 123} | 202，已接受的启动状态；模型与采集后台初始化 |
 | POST /api/audio/live | JSON {"source": "microphone"} | 202，使用系统当前麦克风，首次使用由系统请求权限 |
+| POST /api/audio/live | JSON {"source": "system", "device_index": 18} | Windows WASAPI 输出混音；device_index 可省略，开始时解析默认输出；202 后等待 listening |
 
 source 默认为 application，可取 application 或 microphone。application 必须提供当前列表内的正整数 pid；省略或传入0返回422，不提供全局声音采集。microphone 使用系统当前输入设备，采集本人讲话与外界声音。可选 topic、name 指定保存文件夹与会议名称。按软件采集使用 Core Audio 进程音频，包含所选应用的音频子进程，不请求录屏权限，需要 macOS 14.2 或以上版本。参数无效422，软件已退出404，输入已占用409，捕获组件或权限不可用503。软件列表包含普通应用窗口进程，同一浏览器的多个标签页属于同一来源。麦克风与软件声音分别选择。
+
+上述 application/microphone 为 Mac 原有合同，Windows 新增 source=system，不复用 pid。Windows 的 GET /api/audio/sources 保留 supported、permission、applications（空数组），增加 capabilities={system:true,application:false,microphone:false} 与 outputs=[{index,name,is_default,sample_rate,channels,available}]，permission 为 not-required。Mac 原响应字段及语义不变。索引仅对当前设备列表有效；system 的 device_index 为可选非负严格整数，不能传应用 pid；其他来源不能传 device_index，非法组合返回422。找不到输出返回404，不支持的来源或没有唯一回环返回503。默认输出在请求时解析为具体设备，此次采集及自动恢复固定该设备，不随系统默认输出变化静默改选。采集的是所选设备上所有应用的播放，不提供 Windows 单应用隔离或原生麦克风。POST /api/audio/scope 使用同样设备字段切换；live_audio 状态额外返回 device_index/device_name，PCM 格式写入录音日志。Windows 声音统一转换为16kHz单声道PCM16，沿用逐句事件、暂停续录及会议归档。
 
 状态字段：state 为 idle/starting/listening/stopping/stopped/error；name 为软件名称或 null；seconds 为接收的实际 PCM 时长；level 为最近一块归一化 RMS；error 为错误文本或 null。开始后另有 pid、run_id、lag_seconds，run_id 为此次监听标识，lag_seconds 为已接收但尚未完成本轮识别的时长。事件流发送 type=live_audio 及相同字段，通常每秒更新；页面重连时以 GET 查询恢复当前状态。202 不表示已经开始采集，须等待 listening；停止成功须等待 stopped。
 
@@ -506,3 +542,37 @@ decision = router.decide("周五之前把报告发给我。", {"项目进度": "
 
 完整链路（含 ASR、缓冲、摘要）见 `stream_filter.pipeline.FilterPipeline`，
 `stream_filter.cli` 是最小用法示例。
+
+
+## 手机历史与会后回顾
+
+`/api/mobile/history`沿用现有配对及Origin检查。以下均为新增手机合同，不改变旧`/api/meetings`、本机控制或Mac默认返回语义。
+
+| 方法与路径 | 请求／结果 |
+|---|---|
+| GET `/api/mobile/history` | `{topics}`，无磁盘root；锁定文件夹默认隐藏会议 |
+| POST `/api/mobile/history/topics/{name}/access` | `{password}`；验证已有密码并返回目录，保持锁文件 |
+| POST `/api/mobile/history/{id}/read` | `{password?}`；返回id、白名单meta、in_progress、sentences、全部rolling_summaries、summary、structure、translations、audio和editable |
+| PUT `/api/mobile/history/{id}/transcript/{source_id}` | `{text,expected_revision}`；仅已归档会议的一条现有原句；复用原会议修订/重判，保留ASR原稿与冲突保护 |
+| GET `/api/mobile/history/{id}/audio/{name}` | 仅该会议登记音频，支持Range；无自动播放或逐句定位 |
+| POST `/api/mobile/history/{id}/export` | `{password?}`；下载指定会议已保存Markdown，UTF-8附件名 |
+| POST `/api/mobile/history/forget` | `{}`；清理当前访问身份的临时密码上下文 |
+
+详情读取不保存、不触发生成；当前会议已确认内存修订按source_id合并，历史查看不更换pipeline采集目标。归档编辑返回409表示会议仍在进行/未归档或版本冲突；不存在的原句404，资料密码/访问失败403，未配对401。错误不自动重试写操作。
+
+密码只通过JSON提交，音频URL不含密码。服务内存上下文绑定现有配对身份和会议/文件夹，最长15分钟、容量128，页面返回实时/退出时清理；每次读取仍校验实际锁。撤销配对后原身份不能读取；服务重启或新配对重新验证。该访问不删除锁、不提供新增/取消锁或资料删除接口。响应标记no-store，不在浏览器持久存储会议正文或密码。
+
+原句判断按当前修订版本选择；引用优先source_ids/evidence.source_id，旧source_seqs必须唯一映射到对应决策来源，归属不明不猜测。校对不自动重写已有小结/总结，过期内容标记待核对。缺少结构/译文时如实显示，不调用在线生成。
+
+手机归档保存若仍复用当前运行的修订队列，会等待该队列完成并再次保存受影响原句，确保确认后可读到已落盘判断；仅新增手机回调采用此收尾，旧桌面接口保持原行为。手机导出复用原Markdown渲染前按当前修订筛选判断，并添加校订/ASR原稿/旧小结总结的版本说明；旧导出接口不变。
+
+
+## 手机连接状态与开启引导
+
+新增仅本机`GET /api/pairing/connection`，远程未配对或已配对均返回403。返回`mode`（loopback/lan/unknown）、`host`（未知为null）、当前`port`、`server_platform`、`entry`、`candidates:[{interface,address,url}]`、`guarded`与`can_generate`，响应no-store。不含目录、会议正文、命令行完整参数或凭据。
+
+实际绑定信息由启动入口显式传给create_app；Windows入口使用与uvicorn相同host/port，且显式启用邀请限制。该入口仅本机或无适用网卡时生成邀请返回409；地址不在该监听覆盖的候选列表或端口不符返回422。候选仅已连接的IPv4局域网网卡，排除回环及169.254链路本地；带网卡原名称，不保证虚拟网卡或手机侧可达。局域网状态不能视为配对成功。
+
+旧入口未传信息时mode=unknown，旧`/api/pairing/status`、`/api/pairing/addresses`、邀请请求/响应及默认Mac行为保持不变；未知模式不从HTTP Host、客户端地址或网卡数量猜测。原Host/Origin、配对/本机限制保持。Windows新增限制只由该入口显式启用，不默认为所有平台启用。
+
+桌面连接卡片按状态限制无效邀请，刷新和生成前重读；教程读取既有`/api/help/guide`的手机章节，不新增启动、重启或防火墙控制接口。标准教程与实际端口结合显示，重启必须先结束保存会议并重新配对。Mac桌面包仍仅本机。

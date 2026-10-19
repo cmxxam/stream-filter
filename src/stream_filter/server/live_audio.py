@@ -11,9 +11,10 @@ from stream_filter.asr.engine import AsrEvent
 from stream_filter.asr.hybrid_verify import texts_agree
 from stream_filter.asr.online import FunAsrStream, GroqTranscriber
 from stream_filter.asr.streaming import create_recognizer
-from stream_filter.asr.system_audio import CaptureInterrupted, SystemAudioSource
 from stream_filter.config import data_root
 from stream_filter.llm.terminology import effective_recognition_context
+from stream_filter.platforms.base import CaptureInterrupted
+from stream_filter.platforms.factory import create_audio_source
 
 
 class LiveAudioSession:
@@ -30,6 +31,7 @@ class LiveAudioSession:
         self.stop_event = asyncio.Event()
         self.journal = None
         self.selection = None
+        self.capture_options = {}
         self.processed_seconds = 0
         self.audio_offset = 0
         self.verify_tasks: set[asyncio.Task] = set()
@@ -38,18 +40,34 @@ class LiveAudioSession:
         self.verify_stats = {"checked": 0, "agree": 0, "corrected": 0, "errors": 0}
         self.status = {"state": "idle", "name": None, "seconds": 0, "level": 0, "error": None}
         self.on_finished = None  # 监听会话结束时由服务层回调（保存会议记录）
+        self.status_sink = None  # Browser capture uses its own status, under the audio lock.
 
     def publish(self, **fields):
+        if self.status_sink is not None:
+            self.status_sink(**fields)
+            return
         self.status.update(fields)
         self.pipeline.bus.publish({"type": "live_audio", **self.status})
 
-    async def start(self, pid: int, name: str, source: str = "application", *, offset: float = 0):
+    async def start(
+        self,
+        pid: int,
+        name: str,
+        source: str = "application",
+        *,
+        offset: float = 0,
+        device_index: int | None = None,
+        device_name: str | None = None,
+    ):
         if self.lock.locked():
             raise RuntimeError("已有音频正在处理")
         await self.lock.acquire()
         self.stop_requested = False
         self.stop_event.clear()
         self.selection = (pid, name, source)
+        self.capture_options = (
+            {"device_index": device_index, "device_name": device_name} if source == "system" else {}
+        )
         self.processed_seconds = 0
         self.audio_offset = offset
         self.reset_verification()
@@ -67,14 +85,18 @@ class LiveAudioSession:
             interruptions=0,
             max_session_seconds=None,
             saved_seconds=0,
+            **self.capture_options,
         )
         self.task = asyncio.create_task(self._run(pid, source))
         self.task.add_done_callback(self._completed)
 
-    def switch(self, pid, name, source):
+    def switch(self, pid, name, source, *, device_index=None, device_name=None):
         if self.status["state"] not in {"starting", "listening", "reconnecting", "switching"}:
             raise RuntimeError("当前没有正在监听的声音")
         self.selection = (pid, name, source)
+        self.capture_options = (
+            {"device_index": device_index, "device_name": device_name} if source == "system" else {}
+        )
         self.publish(state="switching")
         if self.source is not None:
             self.source.request_stop()
@@ -127,9 +149,13 @@ class LiveAudioSession:
     def reset_verification(self):
         self.verify_billed = 0.0
         self.verify_stats = {"checked": 0, "agree": 0, "corrected": 0, "errors": 0}
-        self.status.update(
+        fields = dict(
             verify_error=None, verify_stats=dict(self.verify_stats), verify_billed_seconds=0
         )
+        if self.status_sink is not None:
+            self.publish(**fields)
+        else:
+            self.status.update(fields)
 
     def _verification_completed(self, task):
         self.verify_tasks.discard(task)
@@ -337,8 +363,12 @@ class LiveAudioSession:
             failures = 0
             while not self.stop_requested:
                 selection = self.selection
+                capture_options = dict(self.capture_options)
                 pid, name, source = selection
-                self.source = SystemAudioSource(pid, microphone=source == "microphone")
+                if source == "system":
+                    self.source = create_audio_source(pid, source=source, **capture_options)
+                else:
+                    self.source = create_audio_source(pid, microphone=source == "microphone")
                 opened = time.monotonic()
                 self.publish(capture_round=self.status["capture_round"] + 1)
                 try:
@@ -346,12 +376,15 @@ class LiveAudioSession:
                     if self.stop_requested:
                         self.source.request_stop()
                     journal.record("capture_started", pid=pid, name=name, source=source)
+                    if source == "system":
+                        journal.record("capture_format", **self.source.device_info)
                     self.publish(
                         state="stopping" if self.stop_requested else "listening",
                         error=None,
                         pid=pid,
                         name=name,
                         source=source,
+                        **capture_options,
                     )
                     last_update = time.monotonic()
                     async for chunk in self.source.chunks():
@@ -379,7 +412,7 @@ class LiveAudioSession:
                     await self.source.close()
                 if self.stop_requested:
                     break
-                if self.selection != selection:
+                if self.selection != selection or self.capture_options != capture_options:
                     journal.record(
                         "scope_changed", name=self.selection[1], source=self.selection[2]
                     )

@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>声页 · 实时阅读工作区</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=pairing-connection-1">
+<link rel="stylesheet" href="/static/live-layout.css?v=unified-input-5">
 <link id="theme-link" rel="stylesheet" href="/static/themes/default.css">
 <script>
 try {
@@ -64,7 +65,7 @@ try {
     </div>
     <div class="live-controls">
       <label for="audio-source">监听来源</label>
-      <select id="audio-source"><option value="">正在读取软件列表…</option></select>
+      <select id="audio-source"><option value="">正在读取声音来源…</option></select>
       <button id="refresh-sources">刷新列表</button>
       <button id="audio-permission" hidden>授予录制权限</button>
       <button id="start-listening" class="primary" disabled>开始实时录制</button>
@@ -187,11 +188,24 @@ try {
       </section>
       <details class="card" id="pairing-panel" hidden>
         <summary>连接手机副屏</summary>
+        <p id="pairing-mode" role="status">正在确认访问模式…</p>
+        <p id="pairing-mode-detail">请等待连接状态读取完成。</p>
+        <p id="pairing-port"></p>
+        <p id="pairing-platform-note"></p>
+        <button type="button" id="pairing-refresh">刷新连接状态</button>
+        <details id="pairing-help">
+          <summary>开启与连接教程</summary>
+          <div id="pairing-help-content">展开后读取手机连接教程。</div>
+          <button type="button" id="pairing-help-full">在使用教程中查看手机连接</button>
+        </details>
+        <p>请选择与手机同网络的电脑地址。普通路由器网关、手机自身地址和127.0.0.1不适用；多个网卡时不要直接选第一项。</p>
+        <div id="pairing-choices" aria-label="电脑候选地址"></div>
         <form id="pairing-form">
           <label for="pairing-address">电脑的局域网地址</label>
-          <input type="url" id="pairing-address" list="pairing-addresses" placeholder="http://192.168.1.20:8300" required>
+          <input type="url" id="pairing-address" list="pairing-addresses" placeholder="等待连接状态" required>
           <datalist id="pairing-addresses"></datalist>
-          <button type="submit">生成配对二维码</button>
+          <label><input type="checkbox" id="pairing-mobile">手机专用页面</label>
+          <button type="submit" id="pairing-generate" disabled>生成配对二维码</button>
         </form>
         <div id="pairing-qr"></div>
         <a id="pairing-link" hidden referrerpolicy="no-referrer">打开配对链接</a>
@@ -213,6 +227,7 @@ try {
           <button id="apply-engine">切换</button>
         </div>
         <p class="panel-description" id="engine-hint">音频处理中不能切换引擎。</p>
+        <p id="model-download-location" class="panel-description"></p>
         <div id="model-list" class="model-list"></div>
         <div class="engine-row">
           <label for="quality-toggle">语段分类复核与词义校对</label>
@@ -356,6 +371,6 @@ try {
 <div id="tutorial-root"></div>
 <div id="theme-fx-root" aria-hidden="true"></div>
 <script src="/static/vendor/marked.js"></script>
-<script type="module" src="/static/app.js"></script>
+<script type="module" src="/static/app.js?v=unified-input-5"></script>
 </body>
 </html>

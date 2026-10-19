@@ -20,7 +20,7 @@
 
 录制结束后，文字、逐句分析、总结及原始音频保存到真实会议目录，可在“会议文件夹”重新打开与回听。采集组件只订阅音频回调，不保存屏幕图像。
 
-从源码运行前执行 `python scripts/build_audio_capture.py`。桌面包包含采集组件与启动必需Laya；Zipformer、Qwen3、SenseVoice、Whisper和CAM++按需在模型管理下载，不默认捆绑。下载保存在应用外的用户模型目录，更新软件可继续使用。
+从源码运行前执行 `python scripts/macos/build_capture.py`。桌面包包含采集组件与启动必需Laya；Zipformer、Qwen3、SenseVoice、Whisper和CAM++按需在模型管理下载，不默认捆绑。下载保存在应用外的用户模型目录，更新软件可继续使用。
 
 ## 录音文件
 
@@ -50,6 +50,11 @@ macOS页面通过`window.webkit.messageHandlers.meetingWindow.postMessage`控制
 
 ## 从源码构建
 
-使用项目开发环境执行 `python scripts/build_macos_app.py`。需要 macOS Command Line Tools、项目依赖、PyInstaller和本地Laya模型。默认保留Laya与必要辅助文件；仅显式使用--bundle-models时包含额外识别权重。构建只使用已有模型，不下载模型或读取密钥。
+使用项目开发环境执行 `python scripts/macos/build_app.py`。需要 macOS Command Line Tools、项目依赖、PyInstaller和本地Laya模型。默认保留Laya与必要辅助文件；仅显式使用--bundle-models时包含额外识别权重。构建只使用已有模型，不下载模型或读取密钥。
 
-输出位于 `build/desktop/Stream Filter.app`。运行环境、页面与模型均放入应用资源目录；构建产物不提交到源码仓库。
+输出位于 `build/macos/desktop/Stream Filter.app`。运行环境、页面与模型均放入应用资源目录；构建产物不提交到源码仓库。
+
+
+## 手机连接提示
+
+当前Mac桌面包仍仅监听本机回环/动态端口；本次连接引导不为该包开放LAN。连接卡片显示Mac平台说明；旧入口未报告绑定信息时标为“访问模式未确认”，不把本机请求或网卡地址当成已开启LAN的证明。原邀请/status/addresses合同保持兼容。不要使用Windows源码启动命令替代Mac桌面启动流程。真实Mac回归与原生LAN支持仍需单独确认。

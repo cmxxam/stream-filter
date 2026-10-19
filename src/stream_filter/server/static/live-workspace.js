@@ -1,5 +1,6 @@
 import { createMeetingMap } from "./meeting-map.js";
 import { createRollingMinutes } from "./rolling-minutes.js";
+import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
 
 export function createLiveWorkspace({navigate, locate}) {
   const $ = id => document.getElementById(id);
@@ -9,6 +10,13 @@ export function createLiveWorkspace({navigate, locate}) {
   let activeMeeting = null, latestStructure = null;
   let preview = null;
   let minutes = [];
+  document.addEventListener("workspace-meeting", event => {
+    if (event.detail === activeMeeting) return;
+    activeMeeting = event.detail; sources.clear(); selected = null; preview = null;
+    latestStructure = null; minutes = []; following = true;
+    rollingView.render(activeMeeting, []); changed();
+    restore().catch(error => { $("live-outline-status").textContent = error.message; });
+  });
   const transparencyKey = "stream-filter.compact-transparency";
   const savedTransparency = Number(localStorage.getItem(transparencyKey) ?? 55);
   const transparency = $("compact-transparency");
@@ -54,11 +62,12 @@ export function createLiveWorkspace({navigate, locate}) {
     return element;
   };
   function postWindow() {
-    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+    if (!hasNativeCapability("meetingWindow")) return;
+    postNativeMessage("meetingWindow",
       {compact, pinned, danmaku, clickThrough});
   }
   function resizeWindow(width, height, corner) {
-    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+    postNativeMessage("meetingWindow",
       {compact, pinned, danmaku, clickThrough, size: {width, height}, corner});
   }
   const reader = $("compact-reader");
@@ -88,7 +97,7 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   let windowDrag = null;
   function moveWindow(phase, x = 0, y = 0) {
-    window.webkit?.messageHandlers?.meetingWindow?.postMessage(
+    postNativeMessage("meetingWindow",
       {compact, pinned, danmaku, clickThrough, move: {phase, x, y}});
   }
   function overText(event) {
@@ -103,6 +112,7 @@ export function createLiveWorkspace({navigate, locate}) {
       event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
   }
   reader.addEventListener("pointerdown", event => {
+    if (!hasNativeCapability("meetingWindow")) return;
     if (!compact || danmaku || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
     if (event.target.closest("button, input, select, textarea, a, summary, [contenteditable], [role='button']")) return;
     if (!event.altKey && overText(event)) return;
@@ -199,31 +209,31 @@ export function createLiveWorkspace({navigate, locate}) {
   };
   $("compact-pause").onclick = () => $("pause-listening").click();
   $("compact-resume").onclick = () => $("start-listening").click();
-  $("compact-stop").onclick = () => $("stop-listening").click();
+  $("compact-stop").onclick = () => $("workspace-stop").click();
   $("danmaku-pause").onclick = () => $("pause-listening").click();
   $("danmaku-resume").onclick = () => $("start-listening").click();
-  $("danmaku-stop")?.addEventListener("click", () => $("stop-listening").click());
+  $("danmaku-stop")?.addEventListener("click", () => $("workspace-stop").click());
   $("compact-follow").onclick = () => { following = true; selected = preview || [...sources.values()].at(-1) || null; $("sentence-live").click(); renderCurrent(); };
   $("compact-edit").onclick = () => {
     if (!selected) return;
     if (selected.preview_id && selected.source_id == null) return;
     windowMode(false); selectPanel("inspector"); locate(selected.source_id, selected.session_id);
+    document.dispatchEvent(new CustomEvent("workspace-open", {detail: {tab: "transcript", drawer: "sentence", correction: true, focus: false}}));
     $("sentence-correction").focus();
   };
   $("compact-guide").onclick = () => {
-    windowMode(false); $("session-setup").hidden = false; $("meeting-guidance").open = true;
-    $("toggle-session-setup").setAttribute("aria-expanded", "true");
+    windowMode(false); $("meeting-guidance").open = true;
+    document.dispatchEvent(new CustomEvent("workspace-open", {detail: {drawer: "settings", focus: false}}));
     $("context-focus").focus();
   };
   $("toggle-session-setup").onclick = () => {
-    const hidden = !$("session-setup").hidden; $("session-setup").hidden = hidden;
-    $("toggle-session-setup").setAttribute("aria-expanded", String(!hidden));
-    $("toggle-session-setup").textContent = hidden ? "录制设置与引导" : "收起录制设置";
+    document.dispatchEvent(new CustomEvent("workspace-open", {detail: {drawer: "settings"}}));
   };
   function selectPanel(panel) {
     document.body.dataset.livePanel = panel;
     $("show-live-transcript").setAttribute("aria-pressed", String(panel === "transcript"));
     $("show-live-inspector").setAttribute("aria-pressed", String(panel === "inspector"));
+    if (panel === "transcript") document.dispatchEvent(new CustomEvent("workspace-open", {detail: {tab: "transcript"}}));
   }
   selectPanel("transcript");
   $("show-live-transcript").onclick = () => selectPanel("transcript");
@@ -239,7 +249,6 @@ export function createLiveWorkspace({navigate, locate}) {
   });
   document.addEventListener("live-started", () => {
     following = true;
-    if (!$("session-setup").hidden) $("toggle-session-setup").click();
   });
   function topic(source) {
     return source.result?.details?.semantic_review?.topic || source.result?.topic || "等待逐句理解";
@@ -343,8 +352,7 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   function add(source) {
     if (activeMeeting && source.meeting_id && source.meeting_id !== activeMeeting) {
-      sources.clear(); latestStructure = null; selected = null; following = true;
-      rollingView.render(source.meeting_id, []);
+      return;
     }
     if (source.meeting_id) activeMeeting = source.meeting_id;
     const current = sources.get(key(source));
@@ -401,7 +409,10 @@ export function createLiveWorkspace({navigate, locate}) {
   }
   async function restore() {
     const response = await fetch("/api/transcript"); if (!response.ok) throw Error("读取实时原稿失败");
-    const snapshot = await response.json(); for (const source of snapshot.sentences) add(source); changed();
+    const snapshot = await response.json();
+    if (snapshot.meeting_id && activeMeeting !== snapshot.meeting_id) { sources.clear(); activeMeeting = snapshot.meeting_id; }
+    for (const source of snapshot.sentences.filter(row => !snapshot.meeting_id || row.meeting_id === snapshot.meeting_id)) add(source);
+    changed();
     if (snapshot.current_preview) event(snapshot.current_preview);
     const progress = await fetch("/api/rolling-summaries"); if (!progress.ok) throw Error("读取过程小结失败");
     const state = await progress.json();

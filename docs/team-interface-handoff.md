@@ -9,7 +9,7 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 - 识别新增hybrid及独立asr_hybrid_provider/asr_hybrid_mode；复核错误读取live_audio.verify_error，复核用量读取verify_billed_seconds。
 - 原句按(session_id,source_id)更新，recognition.asr_verify和asr_hybrid_compare表示同一句的云端对照，不新增口播句；人工revised优先。
 - 分类新增hybrid；details.engine_notes说明实际模型、耗时及错误，失败不显示成云端已复核。
-- 小窗需保留文字选择期间的内容，并在取消选择后刷新；移动与四角缩放相互独立。macOS的meetingWindow消息、位移方向和尺寸限制见[桌面应用](desktop-app.md)，Windows窗口按同等交互接入。
+- 小窗需保留文字选择期间的内容，并在取消选择后刷新；移动与四角缩放相互独立。macOS的meetingWindow消息、位移方向和尺寸限制见[桌面应用](platforms/macos/desktop-app.md)，Windows窗口按同等交互接入。
 - transcript/current_sentence保留可选speaker；编号仅表示本场说话人。模型列表分别读取role、installed和recommended。
 - 桌面包包含启动必需Laya；可选ASR模型通过软件内下载，手机不下载本地模型。桌面仍监听127.0.0.1动态端口，手机联调使用配对的通用局域网服务。
 - Windows和手机由B交付，当前未验收。B需提供基准提交、系统/设备版本、真实PCM、重连、撤销和尾句记录；A维护公共服务、接口、配置和依赖。
@@ -32,20 +32,26 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 
 ## 写入范围
 
+手机阶段二经用户批准的接入包括限定当前会议的mobile控制/设置/校对路由，app.py复用原业务回调及原来源续录，桌面app.js/live-audio.js/recognition-context.js接收设置通知并保留未提交输入。旧LOCAL_PATHS、Mac入口、默认配置与旧返回语义保持。共享变化同时影响两平台，Windows/手机实测与Mac实机回归分别记录；不把新增合同当作Mac或ASR/M1验收完成。
+
 A 修改 `pipeline.py`、`server/app.py`、`server/auth.py`、`asr/engine.py`、配置、依赖声明与 `docs/api.md`。A 维护桌面 `index.html`、`app.js`、`fulltext-view.js` 和公共样式。
 
-B 修改 `asr/platform/windows.py` 及 Windows 测试；手机新增页面与资源放 `server/static/mobile/`，独立维护手机测试。已有公共页面、配对组件与公共样式的修改先提供需求，由 A 统一接入，双方不同时修改同一文件。
+B 修改 `platforms/windows/audio.py` 及 Windows 测试；手机新增页面与资源放 `server/static/mobile/`，独立维护手机测试。已有公共页面、配对组件与公共样式的修改先提供需求，由 A 统一接入，双方不同时修改同一文件。
+
+手机阶段一新增独立`/mobile`及`/api/mobile/snapshot`，复用现有配对与事件；可选mobile邀请目标保持旧默认行为。经用户批准的接入范围包含只读快照、固定落地重定向、桌面配对目标选项及EventBus只读游标，不改变采集/模型/调度或既有本机控制权限。客户端与最小检查位于`server/static/mobile/`及`tests/mobile/`；Windows显式`--lan`入口与Mac默认启动保持分离。真实平台与手机完成状态仍以验收材料为准，不能仅因接口已实现标记手机全部完成。详细合同见[手机实时副屏](mobile-companion.md)和[服务接口](api.md)。
 
 ## 已有合同与缺口
 
 | 接口 | 当前事实 | 尚缺 |
 |---|---|---|
-| `AsrSource` | 抽象接口仍写chunks_async与同步close；当前macOS实际使用SystemAudioSource.chunks异步迭代、异步close和request_stop，格式为16kHz单声道PCM16 little-endian | 公共适配器和Windows实际实现尚未统一，不能按抽象类名字宣称兼容 |
+| 系统音频源 | `platforms/base.py` 定义 `AudioSource`，`platforms/factory.py` 选择平台；Mac 实现在 `platforms/macos/audio.py`，沿用 start/chunks/request_stop/async close 和 16kHz 单声道 PCM16 little-endian | Windows 源尚未接入；结构迁移不等于平台实际验收 |
 | macOS采集 | Core Audio指定应用进程或硬件麦克风；不提供全系统声音选项；同一浏览器多个标签页属于一个应用来源 | 软件隔离、即时性、人工准确率与长时间会议仍待验收；Windows模块仍须独立交付 |
 | SSE / WebSocket 事件 | 配对、续传、transcript、decision、summary、保存进度及编号关系见api.md | B 消费端未验收 |
 | 录音与全文 | 桌面基准已有 `/api/transcript`、媒体回听、原文导出、场景切换 | 不代表 Windows 包或手机端已经包含这些接口 |
 | 手机连接 | 通用服务具有配对通道；当前桌面包仅监听环回地址和动态端口 | 尚未开放桌面包的局域网访问，不能据此认定手机已能连接 |
-| 直播输入控制 | 浏览器音频通过 `/ws/audio`；文件通过 `/api/file`；软件列表、权限与持续监听使用 `/api/audio/sources`、`/api/audio/permission`、`/api/audio/live` 和 `/api/audio/stop` | 新接口目前仅支持 macOS 和本机操作，Windows 接入须明确能力与错误行为；字段见 `api.md` |
+| 直播输入控制 | 浏览器音频通过 `/ws/audio`；文件通过 `/api/file`；来源、权限与持续监听使用 `/api/audio/sources`、`/api/audio/permission`、`/api/audio/live` 和 `/api/audio/stop` | Mac 支持应用/麦克风；Windows 支持 WASAPI 输出混音；来源选择与录制仅本机操作，字段见 `api.md` |
+
+Windows WASAPI 接入：sources 返回 capabilities 与 outputs，只有 system 输出混音可用；start/scope 采用 `{source:"system",device_index?:非负整数}`，不把设备索引塞入应用 pid。省略索引在请求时固定默认输出，重连不静默换设备；页面显示默认或指定输出。Mac application/microphone 原合同和响应不变。双方字段定义以 `api.md` 为准，Mac 实机回归与 ASR/M1 质量验收仍需独立完成。
 | 用户倾向 | `/api/context`支持录制前/录制中引导；规则可增删改，场景入队冻结，历史可按当前版本重判；原句可修订并重新交给Laya与总结输入 | SenseVoice不支持提示词；规则和修订不能保证恢复音频真值，在线总结内容质量未通过 |
 | 摘要 | API/Ollama适配、DeepSeek JSON模式与来源校验已有，整场分批总结后台生成 | 真实服务曾输出错误；分批结果缺少整场综合整理，不能认定内容质量通过 |
 
@@ -67,3 +73,10 @@ B消费新增事件时：原文以revision去重；判断以(session_id,seq,anal
 B 交付时提供代码基准、音频库与版本、构造参数、开始确认、停止回收、错误类型、真实输入与输出记录。A 提供统一版本的字段表、错误与权限说明及运行服务，再由双方使用同一真实输入核对事件。仅有文档或同名方法不构成联调完成。
 
 双方以确认收到的同一接口版本进行开发。本文更新尚未经过 B 确认。
+
+
+### 手机阶段三接入
+
+共享`server/mobile_history.py`由app注入既有pipeline、MeetingStore、配对管理、当前会议查询和原单句修订回调。新增`MeetingStore.read_topic`及`topics(passwords=...)`仅用于验证密码后只读列目录，原`topics()`继续隐藏锁定目录、原unlock行为不变。公共业务仍为一份，不改两端私有采集、原生壳或启动参数。
+
+`/mobile`三入口区分当前采集会议与正在查看的会议；历史校对、媒体、下载和引用绑定指定id。读取没有保存/在线生成副作用；锁访问不移除锁。新接口见api.md，草稿/版本及过期内容见content-editing-api.md。Windows功能验收不代表Mac实机回归或ASR/M1质量通过。

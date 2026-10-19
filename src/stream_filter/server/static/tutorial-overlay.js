@@ -1,5 +1,5 @@
 // 强教学模式渲染器：黑色遮罩挖亮目标，白色线条圈划，幻灯片式步骤引导
-import { STEPS } from "./tutorial-steps.js";
+import { STEPS } from "./tutorial-steps.js?v=unified-input-5";
 
 const DONE_KEY = "stream-filter.tutorial.done";
 const EDGE = 16;
@@ -97,6 +97,7 @@ export function createTutorialOverlay() {
 
   function showStep() {
     const step = STEPS[index];
+    document.dispatchEvent(new CustomEvent("workspace-tour-step", {detail: step.reveal || {}}));
     const target = document.querySelector(step.selector);
     if (raf !== null) cancelAnimationFrame(raf);
     if (!target) {
@@ -130,7 +131,7 @@ export function createTutorialOverlay() {
     card.classList.add("tour-card-in");
     count.textContent = `步骤 ${index + 1} / ${STEPS.length}`;
     title.textContent = step.title;
-    body.textContent = step.body;
+    body.textContent = typeof step.body === "function" ? step.body() : step.body;
     previous.disabled = index === 0;
     next.textContent = index === STEPS.length - 1 ? "完成" : "下一步";
     [...dots.children].forEach((dot, dotIndex) => dot.classList.toggle("on", dotIndex === index));
@@ -138,8 +139,6 @@ export function createTutorialOverlay() {
   }
 
   function prepare() {
-    const setup = document.getElementById("session-setup");
-    if (setup?.hidden) document.getElementById("toggle-session-setup")?.click();
     const guidance = document.getElementById("meeting-guidance");
     if (guidance) guidance.open = true;
     navigateLive();
@@ -162,6 +161,7 @@ export function createTutorialOverlay() {
   function close() {
     if (raf !== null) cancelAnimationFrame(raf);
     layer.hidden = true;
+    document.dispatchEvent(new CustomEvent("workspace-tour-close"));
     localStorage.setItem(DONE_KEY, "1");
     previousFocus?.focus?.();
   }

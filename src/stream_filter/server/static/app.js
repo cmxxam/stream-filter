@@ -1,26 +1,31 @@
 // 主界面：SSE 消费决策/摘要/状态事件，麦克风走 WebSocket 推 PCM
+import { textPrompt } from "./text-prompt.js";
 import { createSourceView } from "./summary-sources.js";
-import { createTranscriptView } from "./transcript-view.js";
-import { createFulltextView } from "./fulltext-view.js";
-import { createLiveAudio } from "./live-audio.js";
+import { createTranscriptView } from "./transcript-view.js?v=unified-input-5";
+import { createFulltextView } from "./fulltext-view.js?v=unified-input-5";
+import { createLiveAudio } from "./live-audio.js?v=unified-input-5";
+import { createLiveLayout } from "./live-layout.js?v=unified-input-5";
 import { renderVerbatim } from "./verbatim-view.js";
-import { createHelpView } from "./help-view.js";
+import { createHelpView } from "./help-view.js?v=pairing-connection-1";
+import { createPairingConnection } from "./pairing-connection.js?v=pairing-connection-1";
 import { createMeetingMap } from "./meeting-map.js";
 import { createMeetingTerms } from "./meeting-terms.js";
 import { createMeetingQuality } from "./meeting-quality.js";
-import { applyRecognitionContext } from "./recognition-context.js";
+import { applyRecognitionContext, syncRecognitionContext } from "./recognition-context.js?v=mobile-controls-3";
 import { createAudioRecheck } from "./audio-recheck.js";
 import { createRecheckQueue } from "./recheck-queue.js";
 import { createContentWorkspace, hasContentDrafts } from "./content-editor.js";
-import { createLiveWorkspace } from "./live-workspace.js";
+import { createLiveWorkspace } from "./live-workspace.js?v=unified-input-5";
 import { createRollingMinutes, rollingStructure } from "./rolling-minutes.js";
-import { createTutorialOverlay, tutorialDone } from "./tutorial-overlay.js";
+import { createTutorialOverlay, tutorialDone } from "./tutorial-overlay.js?v=unified-input-5";
 import { createThemePicker, initThemeLink } from "./theme-switcher.js";
 import { initThemeFx } from "./theme-fx.js";
 import { createOnlineServices } from "./online-services.js";
+import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const helpView = createHelpView();
+  const pairingConnection = createPairingConnection({openHelp: () => navigate("help", "手机")});
   createOnlineServices();
   initThemeLink();
   initThemeFx();
@@ -39,14 +44,18 @@ import { createOnlineServices } from "./online-services.js";
   const serviceSettings = document.querySelector(".service-settings");
   serviceSettings.append($("api-key-input").parentElement, $("api-key-status"),
     $("quality-toggle").parentElement, $("quality-status"), $("quality-report"), $("context-suggestion"));
-  function navigate(page) {
+  const liveLayout = createLiveLayout({navigate, openMeeting: id => openMeeting(id),
+    exportMeeting: (id, name) => exportNotes({id, name, password: meetingPasswords[id] || ""})});
+  function navigate(page, helpQuery = "") {
+    if (page === "structure" && document.body.dataset.page === "live") { liveLayout.tab("structure"); return; }
     document.body.dataset.page = page;
     $("library-page").hidden = !["library", "meeting"].includes(page);
     $("settings-page").hidden = page !== "settings";
     $("help-page").hidden = page !== "help";
     $("structure-page").hidden = page !== "structure";
     $("content-page").hidden = page !== "content";
-    if (page === "help") helpView.open();
+    if (page === "help") helpView.open(helpQuery);
+    document.dispatchEvent(new CustomEvent("workspace-navigate", {detail: page}));
     document.querySelectorAll(".workspace-nav [data-page]").forEach(button => {
       button.setAttribute("aria-pressed", String(button.dataset.page === page || (page === "meeting" && button.dataset.page === "library")));
     });
@@ -63,7 +72,7 @@ import { createOnlineServices } from "./online-services.js";
   if (!tutorialDone() && !navigator.webdriver) setTimeout(() => tutorial.open(), 400);
   window.importAudioPath = async path => {
     navigate("live");
-    try { await applyRecognitionContext(); }
+    try { await liveLayout.beforeInput(); await applyRecognitionContext(); }
     catch (error) { audioStatus(error.message); return; }
     const response = await fetch("/api/file", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({path, topic: $("recording-topic").value, name: $("meeting-name").value.trim()})});
@@ -103,11 +112,23 @@ import { createOnlineServices } from "./online-services.js";
     }
   });
   $("open-live-map").onclick = () => {
-    navigate("live"); $("live-outline-nodes").hidden = false;
+    navigate("live"); liveLayout.tab("structure"); $("live-outline-nodes").hidden = false;
     $("live-outline").scrollIntoView({block: "nearest"});
   };
   const liveAudio = createLiveAudio();
-  liveAudio.restore();
+  $("workspace-apply-response").onclick = async () => {
+    const status = $("workspace-response-status");
+    try { await liveAudio.applyResponse(); status.textContent = "处理与小结设置已生效。"; liveLayout.render(); }
+    catch (error) { status.textContent = error.message; }
+  };
+  liveAudio.restore().then(async () => {
+    const response = await fetch("/api/mobile/settings", {cache:"no-store"});
+    if (!response.ok) return;
+    const settings = await response.json();
+    syncRecognitionContext(settings);
+    liveLayout.sync(settings);
+    await liveAudio.syncSettings(settings);
+  }).catch(() => { $("context-status").textContent = "读取服务状态失败，请重新连接。"; });
   document.addEventListener("live-started", () => { document.body.classList.remove("has-file-audio"); fulltext.live(); });
   const decisionLog = $("decision-log");
   const displayedDecisionVersions = new Map();
@@ -119,7 +140,16 @@ import { createOnlineServices } from "./online-services.js";
   const conn = $("conn");
   let currentTopic = "";
   const kept = $("kept");
-  function audioStatus(text) { $("audio-status").textContent = text; }
+  document.addEventListener("workspace-meeting", event => {
+    fulltext.setMeeting(event.detail);
+    displayedDecisionVersions.clear(); kept.replaceChildren(); decisionLog.replaceChildren();
+    partial.textContent = ""; summary.textContent = "等待本场摘要…";
+    fulltext.restore().catch(() => { $("reading-notice").textContent = "读取本场原文失败，请重新连接。"; });
+  });
+  function audioStatus(text) {
+    $("audio-status").textContent = text;
+    $("workspace-input-status").textContent = text;
+  }
   function renderBacklog(state) {
     if (state.error) {
       $("analysis-backlog").textContent = "分析已停止：" + state.error + "；已确认原文保留。";
@@ -183,19 +213,19 @@ import { createOnlineServices } from "./online-services.js";
   function timeLabel(seconds) {
     return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
   }
-  $("choose-audio").hidden = !window.webkit?.messageHandlers?.openAudio;
-  $("choose-audio").addEventListener("click", () => window.webkit.messageHandlers.openAudio.postMessage({}));
-  $("export-notes").addEventListener("click", async () => {
+  $("choose-audio").hidden = !hasNativeCapability("openAudio");
+  $("choose-audio").addEventListener("click", () => postNativeMessage("openAudio", {}));
+  $("export-notes").addEventListener("click", () => exportNotes());
+  async function exportNotes(target = null) {
     if (hasContentDrafts() && !confirm("有尚未保存的草稿。导出当前已保存内容吗？")) return;
-    const current = document.body.dataset.page === "content" ? contentWorkspace.current() :
-      document.body.dataset.page === "meeting" && selectedMeeting ? {id: selectedMeeting, password: meetingPasswords[selectedMeeting] || "", name: "会议记录"} : null;
+    const current = target || (document.body.dataset.page === "content" ? contentWorkspace.current() :
+      document.body.dataset.page === "meeting" && selectedMeeting ? {id: selectedMeeting, password: meetingPasswords[selectedMeeting] || "", name: "会议记录"} :
+      document.body.dataset.page === "live" && liveLayout.meetingId() ? {id: liveLayout.meetingId(), password: "", name: $("workspace-meeting-name").textContent} : null);
     const response = current ? await fetch("/api/meetings/" + encodeURIComponent(current.id) + "/export", {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: current.password})}) : await fetch("/api/export");
     if (!response.ok) { alert((await response.json()).detail || "导出失败"); return; }
     const markdown = await response.text(), filename = (current?.name || "声页会议记录") + ".md";
-    if (window.webkit?.messageHandlers?.exportNotes) {
-      window.webkit.messageHandlers.exportNotes.postMessage({markdown, filename});
-    } else {
+    if (!postNativeMessage("exportNotes", {markdown, filename})) {
       const url = URL.createObjectURL(new Blob([markdown], {type: "text/markdown;charset=utf-8"}));
       const link = document.createElement("a");
       link.href = url;
@@ -203,12 +233,12 @@ import { createOnlineServices } from "./online-services.js";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
-  });
+  }
   $("stop-audio").addEventListener("click", async () => {
     audioStatus("正在停止，等待当前识别完成…");
     const response = await fetch("/api/audio/stop", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
     if (!response.ok) throw Error(await response.text());
-    audioStatus("已停止，可导入其他录音");
+    audioStatus("已停止接收新内容，等待归档状态；已确认原文保留。");
   });
   for (const name of ["kept", "summary"]) {
     $("show-" + name).addEventListener("click", () => {
@@ -227,7 +257,7 @@ import { createOnlineServices } from "./online-services.js";
   $("btn-subtitle").addEventListener("click", async () => {
     const url = $("subtitle-url").value.trim();
     if (!url) { audioStatus("请先粘贴视频链接"); return; }
-    try { await applyRecognitionContext(); }
+    try { await liveLayout.beforeInput(); await applyRecognitionContext(); }
     catch (error) { audioStatus(error.message); return; }
     audioStatus("正在获取平台字幕…");
     const response = await fetch("/api/subtitle/import", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -259,10 +289,11 @@ import { createOnlineServices } from "./online-services.js";
     const response = await fetch("/api/transcript");
     if (!response.ok) return;
     const data = await response.json();
-    renderVerbatim(transcriptBox, data.sentences, {onSelect: (sentence, decision) => {
+    const currentSentences = data.sentences.filter(row => !data.meeting_id || row.meeting_id === data.meeting_id);
+    renderVerbatim(transcriptBox, currentSentences, {onSelect: (sentence, decision) => {
       transcriptBox.dispatchEvent(new CustomEvent("sentence-locate", {detail: {sessionId: data.session_id, seq: decision?.seq}}));
     }});
-    $("transcript-empty").hidden = data.sentences.length > 0;
+    $("transcript-empty").hidden = currentSentences.length > 0;
     const pending = $("partial").textContent.replace("… ", "");
     if (pending) {
       const tail = document.createElement("span");
@@ -294,6 +325,7 @@ import { createOnlineServices } from "./online-services.js";
     conn.textContent = "已连接"; conn.className = "conn ok";
     fulltext.restore();
     liveAudio.restore();
+    liveLayout.restore().catch(() => {});
     recheckQueue.restore();
     fetch("/api/state").then(response => response.json()).then(renderRules);
   };
@@ -312,6 +344,11 @@ import { createOnlineServices } from "./online-services.js";
   };
 
   function handle(event) {
+    if (event.type.startsWith("meeting_") && event.id && liveLayout.meetingId() &&
+        event.id !== liveLayout.meetingId() && document.body.dataset.page === "live") {
+      if (event.type === "meeting_saved") loadMeetings();
+      return;
+    }
     liveWorkspace.event(event);
     switch (event.type) {
       case "analysis_backlog":
@@ -443,6 +480,17 @@ import { createOnlineServices } from "./online-services.js";
         fulltext.revise(event);
         scheduleVerbatim();
         break;
+      case "mobile_settings_changed":
+        fetch("/api/mobile/settings", {cache:"no-store"}).then(r => r.ok ? r.json() : null).then(settings => {
+          if (!settings) return;
+          syncRecognitionContext(settings);
+          liveLayout.sync(settings);
+          $("strength").value = settings.strength;
+          $("strength-value").textContent = settings.strength;
+          $("reading-profile").value = settings.profile;
+          liveAudio.syncSettings(settings);
+        }).catch(() => { $("context-status").textContent = "同步未完成，请重新读取服务状态。"; });
+        break;
       case "context_version":
         renderRules(event.context);
         $("context-status").textContent = "场景 " + event.context.version + " 已生效；历史判断保留其场景版本。";
@@ -487,7 +535,7 @@ import { createOnlineServices } from "./online-services.js";
         $("meeting-save-progress").hidden = true;
         $("meeting-save-message").textContent = event.type === "meeting_saved" ? "录音与完整原稿已保存。总结另外生成，不影响查看。" : "会议总结已保存。";
         loadMeetings();
-        document.dispatchEvent(new CustomEvent("meeting-saved"));
+        if (event.type === "meeting_saved") document.dispatchEvent(new CustomEvent("meeting-saved"));
         if (selectedMeeting === event.id && document.body.dataset.page === "meeting" && !hasContentDrafts()
             && !meetingDetail.contains(document.activeElement)) openMeeting(event.id);
         break;
@@ -503,6 +551,7 @@ import { createOnlineServices } from "./online-services.js";
         } else $("meeting-save-progress").removeAttribute("value");
         break;
     }
+    liveLayout.event(event);
   }
 
   // ---------- 识别引擎 / 模型 / 词义校对 ----------
@@ -523,17 +572,19 @@ import { createOnlineServices } from "./online-services.js";
     }
   }
 
-  // 辅助组件装好即生效、无处选择，与识别引擎分区展示；服务端未提供 role 时按 id 归类
-  const AUXILIARY_NOTES = {campplus: "逐句标注说话人，下载后在下一次录制启用"};
+  // 辅助组件不参与识别引擎切换；服务端未提供 role 时按 id 归类
+  const AUXILIARY_NOTES = {campplus: "逐句标注说话人，下载后重启服务启用"};
   const MODEL_ZONES = [
     {role: "engine", title: "识别与决策模型", hint: "桌面包已包含 Laya；首次使用请下载一种语音识别模型，并在上方切换处选用。"},
-    {role: "auxiliary", title: "辅助组件", hint: "下载即自动生效，无需选择。"},
+    {role: "auxiliary", title: "辅助组件", hint: "无需切换识别引擎，启用方式见组件说明。"},
   ];
 
   async function loadModels() {
     const response = await fetch("/api/models");
     if (!response.ok) return;
     const data = await response.json();
+    $("model-download-location").textContent = data.download_directory
+      ? `模型下载位置：${data.download_directory}` : "";
     modelList.replaceChildren();
     const groups = {engine: [], auxiliary: []};
     for (const item of data.models) {
@@ -766,7 +817,7 @@ import { createOnlineServices } from "./online-services.js";
   const expandedFolders = new Map();
 
   async function topicAction(topic, action) {
-    const password = prompt(action === "unlock" ? "输入文件夹密码：" : "设置文件夹密码（仅限制软件访问）：");
+    const password = await textPrompt(action === "unlock" ? "输入文件夹密码：" : "设置文件夹密码（仅限制软件访问）：", "", {secret: true});
     if (!password) return;
     const response = await fetch(`/api/meetings/topics/${encodeURIComponent(topic.name)}/${action}`, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password})
@@ -815,7 +866,7 @@ import { createOnlineServices } from "./online-services.js";
       rename.textContent = "重命名文件夹";
       rename.disabled = topic.locked;
       rename.onclick = async () => {
-        const value = prompt("文件夹名称：", topic.name);
+        const value = await textPrompt("文件夹名称：", topic.name);
         if (!value || value === topic.name) return;
         const response = await fetch(`/api/meetings/topics/${encodeURIComponent(topic.name)}`, {
           method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: value})
@@ -870,8 +921,8 @@ import { createOnlineServices } from "./online-services.js";
     const data = await response.json();
     renderFolderTree(data.topics);
     $("library-location").textContent = "保存位置：" + data.root;
-    $("open-library-folder").hidden = !window.webkit?.messageHandlers?.openFolder;
-    $("open-library-folder").onclick = () => window.webkit.messageHandlers.openFolder.postMessage({path: data.root});
+    $("open-library-folder").hidden = !hasNativeCapability("openFolder");
+    $("open-library-folder").onclick = () => postNativeMessage("openFolder", {path: data.root});
     const selected = $("recording-topic").value;
     $("recording-topic").replaceChildren();
     const names = new Set(["未分类", ...data.topics.filter(topic => !topic.locked).map(topic => topic.name)]);
@@ -895,7 +946,7 @@ import { createOnlineServices } from "./online-services.js";
       const topicLock = document.createElement("button");
       topicLock.textContent = topic.locked ? "解锁主题" : "锁定主题";
       topicLock.addEventListener("click", async () => {
-        const password = prompt(topic.locked ? "请输入主题密码：" : "设置主题密码（限制软件内访问，磁盘文件仍可直接读取）：");
+        const password = await textPrompt(topic.locked ? "请输入主题密码：" : "设置主题密码（限制软件内访问，磁盘文件仍可直接读取）：", "", {secret: true});
         if (!password) return;
         const action = topic.locked ? "unlock" : "lock";
         const response = await fetch(`/api/meetings/topics/${encodeURIComponent(topic.name)}/${action}`, {
@@ -927,7 +978,7 @@ import { createOnlineServices } from "./online-services.js";
     if (response.status === 404) {
       const detail = (await response.json()).detail;
       if (detail.includes("密码")) {
-        const password = prompt("此会议已上锁，请输入密码：");
+        const password = await textPrompt("此会议已上锁，请输入密码：", "", {secret: true});
         if (!password) return;
         meetingPasswords[id] = password;
         return openMeeting(id, sourceId);
@@ -976,7 +1027,7 @@ import { createOnlineServices } from "./online-services.js";
     const lockButton = document.createElement("button");
     lockButton.textContent = meeting.locked ? "解锁" : "上锁";
     lockButton.addEventListener("click", async () => {
-      const password = prompt(meeting.locked ? "输入密码解锁：" : "设置上锁密码：");
+      const password = await textPrompt(meeting.locked ? "输入密码解锁：" : "设置上锁密码：", "", {secret: true});
       if (!password) return;
       const action = meeting.locked ? "unlock" : "lock";
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/${action}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password})});
@@ -988,7 +1039,7 @@ import { createOnlineServices } from "./online-services.js";
     const moveButton = document.createElement("button");
     moveButton.textContent = "移动主题";
     moveButton.addEventListener("click", async () => {
-      const topic = prompt("移动到主题（不存在会新建）：");
+      const topic = await textPrompt("移动到主题（不存在会新建）：");
       if (!topic) return;
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({topic, password: meetingPasswords[meeting.id] || ""})});
       if (!response.ok) { alert((await response.json()).detail); return; }
@@ -1009,7 +1060,7 @@ import { createOnlineServices } from "./online-services.js";
     const renameButton = document.createElement("button");
     renameButton.textContent = "重命名会议";
     renameButton.onclick = async () => {
-      const name = prompt("会议名称：", meeting.meta.name);
+      const name = await textPrompt("会议名称：", meeting.meta.name);
       if (!name || name === meeting.meta.name) return;
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}`, {
         method: "PATCH", headers: {"Content-Type": "application/json"},
@@ -1187,7 +1238,7 @@ import { createOnlineServices } from "./online-services.js";
     const addSentence = document.createElement("button");
     addSentence.textContent = "补充句子";
     addSentence.addEventListener("click", async () => {
-      const text = prompt("输入需要补充的内容：");
+      const text = await textPrompt("输入需要补充的内容：");
       if (!text?.trim()) return;
       const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/transcript`, {
         method: "PUT", headers: {"Content-Type": "application/json"},
@@ -1322,7 +1373,7 @@ import { createOnlineServices } from "./online-services.js";
   loadMeetings();
   $("sidebar-new-folder").onclick = () => $("recording-new-folder").click();
   $("recording-new-folder").addEventListener("click", async () => {
-    const name = prompt("输入主题或使用者文件夹名称：");
+    const name = await textPrompt("输入主题或使用者文件夹名称：");
     if (!name?.trim()) return;
     const response = await fetch("/api/meetings/topics", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: name.trim()})});
     if (!response.ok) { audioStatus((await response.json()).detail); return; }
@@ -1331,6 +1382,7 @@ import { createOnlineServices } from "./online-services.js";
   });
 
   function onDecision(event) {
+    if (!fulltext.owns(event)) return;
     fulltext.update(event);
     const id = event.session_id + ":" + event.seq;
     const version = event.analysis_revision || 0;
@@ -1440,7 +1492,7 @@ import { createOnlineServices } from "./online-services.js";
     summary.replaceChildren(...rollingSummaries);
     const latest = rollingSummaries[rollingSummaries.length - 1];
     latest.open = true;
-    latest.scrollIntoView({block: "nearest"});
+    // Background summaries must not scroll the page away from the transcript.
   }
 
   let topicsCache = {};
@@ -1470,24 +1522,13 @@ import { createOnlineServices } from "./online-services.js";
 
   fetch("/api/pairing/status").then((r) => r.json()).then(async (state) => {
     $("pairing-panel").hidden = !state.local;
+    $("workspace-phone").hidden = !state.local;
+    $("prepare-phone").hidden = !state.local;
     $("audio-input").hidden = !state.local;
     $("btn-file").hidden = !state.local;
     $("file-path").hidden = !state.local;
     $("btn-mic").hidden = !state.local;
-    if (state.local) {
-      const response = await fetch("/api/pairing/addresses");
-      if (!response.ok) throw new Error("无法读取电脑的局域网地址");
-      const result = await response.json();
-      for (const address of result.addresses) {
-        const option = document.createElement("option");
-        option.value = address;
-        $("pairing-addresses").appendChild(option);
-      }
-      if (result.addresses.length === 1) $("pairing-address").value = result.addresses[0];
-      if (result.addresses.length === 0) {
-        $("pairing-status").textContent = "未检测到局域网地址，请检查电脑网络连接。";
-      }
-    }
+    if (state.local) await pairingConnection.refresh();
   });
 
   fetch("/api/state").then((response) => {
@@ -1505,41 +1546,6 @@ import { createOnlineServices } from "./online-services.js";
     if (!state.summary_ready) {
       summary.textContent = "在线总结未启用。会议保存后可查看本地要点摘录；在线总结可在服务设置中开启。";
     }
-  });
-
-  let pairingTimer = null;
-  function clearInvitation() {
-    $("pairing-qr").replaceChildren();
-    $("pairing-link").hidden = true;
-    $("pairing-link").removeAttribute("href");
-    clearTimeout(pairingTimer);
-  }
-  $("pairing-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    clearInvitation();
-    const response = await fetch("/api/pairing/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url: $("pairing-address").value.trim() }),
-    });
-    const result = await response.json();
-    if (!response.ok) { $("pairing-status").textContent = result.detail; return; }
-    $("pairing-qr").innerHTML = result.qr_svg;
-    $("pairing-link").href = result.url;
-    $("pairing-link").hidden = false;
-    $("pairing-status").textContent = "链接只能使用一次，五分钟内有效。";
-    pairingTimer = setTimeout(() => {
-      clearInvitation();
-      $("pairing-status").textContent = "配对链接已过期，请重新生成。";
-    }, result.expires_in * 1000);
-  });
-  $("pairing-revoke").addEventListener("click", async () => {
-    const response = await fetch("/api/pairing/revoke", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-    });
-    if (!response.ok) throw new Error("撤销配对失败");
-    clearInvitation();
-    $("pairing-status").textContent = "全部手机配对已撤销。";
   });
 
   // ---------- 控制 ----------
@@ -1580,46 +1586,82 @@ import { createOnlineServices } from "./online-services.js";
   let micStream = null;
   let micNode = null;
   let micWs = null;
+  let micCaptureId = null;
+  let micAttempt = 0;
 
   $("btn-mic").addEventListener("click", async () => {
     if (micWs) { stopMic(); return; }
-    try { await applyRecognitionContext(); }
+    try { await liveLayout.beforeInput(); await applyRecognitionContext(); }
     catch (error) { audioStatus(error.message); return; }
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    micCtx = new AudioContext({ sampleRate: 16000 });
-    const sourceNode = micCtx.createMediaStreamSource(micStream);
-    micNode = micCtx.createScriptProcessor(4096, 1, 1);
-    const destination = new URLSearchParams({topic: $("recording-topic").value, name: $("meeting-name").value.trim() || "浏览器麦克风"});
-    micWs = new WebSocket(location.origin.replace("http", "ws") + "/ws/audio?" + destination);
-    micWs.binaryType = "arraybuffer";
-    micNode.onaudioprocess = (e) => {
-      if (micWs && micWs.readyState === WebSocket.OPEN) {
-        const float32 = e.inputBuffer.getChannelData(0);
-        const int16 = new Int16Array(float32.length);
-        for (let i = 0; i < float32.length; i++) {
-          const s = Math.max(-1, Math.min(1, float32[i]));
-          int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    const attempt = ++micAttempt;
+    document.dispatchEvent(new CustomEvent("workspace-input", {detail: {busy: true}}));
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw Error("当前浏览器不支持麦克风，请使用本机 localhost 或支持的安全地址。");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (attempt !== micAttempt) { stream.getTracks().forEach(track => track.stop()); return; }
+      micStream = stream;
+      micCtx = new AudioContext({ sampleRate: 16000 });
+      const sourceNode = micCtx.createMediaStreamSource(micStream);
+      micNode = micCtx.createScriptProcessor(4096, 1, 1);
+      const destination = new URLSearchParams({topic: $("recording-topic").value, name: $("meeting-name").value.trim() || "浏览器麦克风"});
+      micWs = new WebSocket(location.origin.replace("http", "ws") + "/ws/audio?" + destination);
+      micWs.binaryType = "arraybuffer";
+      const socket = micWs;
+      micNode.onaudioprocess = (e) => {
+        if (micWs && micWs.readyState === WebSocket.OPEN) {
+          const float32 = e.inputBuffer.getChannelData(0);
+          const int16 = new Int16Array(float32.length);
+          for (let i = 0; i < float32.length; i++) {
+            const s = Math.max(-1, Math.min(1, float32[i]));
+            int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+          }
+          micWs.send(int16.buffer);
         }
-        micWs.send(int16.buffer);
-      }
-    };
-    micWs.onopen = () => {
-      sourceNode.connect(micNode);
-      micNode.connect(micCtx.destination);
-      $("btn-mic").textContent = "停止麦克风";
-      $("btn-mic").classList.add("active");
-      conn.textContent = "麦克风采集中";
-    };
-    micWs.onclose = () => stopMic();
+      };
+      micWs.onopen = () => {
+        if (micWs !== socket) return;
+        sourceNode.connect(micNode);
+        micNode.connect(micCtx.destination);
+        $("btn-mic").textContent = "停止麦克风";
+        $("btn-mic").classList.add("active");
+        conn.textContent = "麦克风采集中";
+      };
+      micWs.onmessage = event => {
+        const status = JSON.parse(event.data);
+        if (status.type !== "input_status" || micWs !== socket) return;
+        micCaptureId = status.capture_id;
+        handle(status);
+      };
+      micWs.onerror = () => audioStatus("麦克风连接失败，请检查服务连接；已接收的录音仍会保留。");
+      micWs.onclose = event => {
+        if (micWs !== socket) return;
+        const accepted = micCaptureId !== null;
+        stopMic(false);
+        if (event.code === 1008 || (!accepted && event.code !== 1000)) audioStatus("浏览器麦克风未启动：" + (event.reason || "连接未被服务接受"));
+        liveLayout.restore().catch(() => {});
+      };
+    } catch (error) {
+      if (attempt === micAttempt) { stopMic(); audioStatus("浏览器麦克风未启动：" + error.message); }
+    }
   });
 
-  function stopMic() {
-    if (micNode) micNode.disconnect();
-    if (micCtx) { micCtx.close(); micCtx = null; }
+  document.addEventListener("workspace-capture", event => {
+    const capture = event.detail;
+    if (micCaptureId && capture?.capture_id === micCaptureId &&
+        ["stopping", "processing", "saving", "completed", "error"].includes(capture.state)) stopMic(false);
+  });
+  document.addEventListener("workspace-cancel-input", () => { stopMic(); audioStatus("已取消麦克风启动。"); });
+
+  function stopMic(sendFinish = true) {
+    micAttempt++;
+    if (micNode) { micNode.onaudioprocess = null; micNode.disconnect(); micNode = null; }
+    if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
     if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
-    if (micWs) { micWs.close(); micWs = null; }
+    const socket = micWs; micWs = null; micCaptureId = null;
+    if (socket) { if (sendFinish && socket.readyState === WebSocket.OPEN) socket.send("finish"); socket.close(); }
     $("btn-mic").textContent = "开始麦克风";
     $("btn-mic").classList.remove("active");
     conn.textContent = "麦克风已停止";
+    document.dispatchEvent(new CustomEvent("workspace-input", {detail: {busy: false}}));
   }
 })();

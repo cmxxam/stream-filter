@@ -12,6 +12,7 @@ LOCAL_PATHS = {
     "/api/pairing/token",
     "/api/pairing/revoke",
     "/api/pairing/addresses",
+    "/api/pairing/connection",
     "/api/file",
     "/api/audio/stop",
     "/api/audio/sources",
@@ -70,8 +71,9 @@ class PairingMiddleware:
             or (scope["method"] == "POST" and path == "/api/pairing/redeem")
         )
         if not public and not connection_authorized(connection, self.manager):
-            if scope["type"] == "http" and path == "/":
-                await RedirectResponse("/pair", status_code=303)(scope, receive, send)
+            if scope["type"] == "http" and path in {"/", "/mobile", "/mobile/"}:
+                target = "/pair?target=mobile" if path.startswith("/mobile") else "/pair"
+                await RedirectResponse(target, status_code=303)(scope, receive, send)
             else:
                 await self.reject(scope, receive, send, 401, "请先在电脑生成链接并配对")
             return

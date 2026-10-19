@@ -1,0 +1,113 @@
+/* Shared presentation; audio and native capabilities remain platform-provided. */
+body:not([data-page="live"]) #live-shell { display: none; }
+#live-shell { padding: 24px 28px; min-width: 0; }
+#workspace-preparation { padding: 24px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); margin-bottom: 20px; }
+.preparation-heading, #workspace-session, .workspace-toolbar, .drawer-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.preparation-heading h2 { font-size: 22px; }
+.preparation-heading p, .input-page > p, .workspace-caption, #workspace-source-name { color: var(--dim); font-size: 13px; }
+.input-navigation { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+.input-navigation > button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+#other-inputs, #workspace-more { position: relative; }
+#other-inputs summary, #workspace-more summary, .workspace-reading-options > summary { cursor: pointer; padding: 7px 10px; font-size: 13px; }
+#other-inputs[open], #workspace-more[open] { z-index: 6; }
+#other-inputs[open] > button, #workspace-more[open] > button { display: block; width: 100%; white-space: nowrap; text-align: left; margin-top: 5px; }
+.meeting-destination { display: grid; grid-template-columns: auto minmax(110px, 1fr) auto minmax(160px, 2fr) auto; }
+#source-configuration { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#prepare-start { margin-top: 16px; }
+#prepare-start button { padding: 11px 24px; }
+.workspace-caption { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
+.input-page h3 { margin: 20px 0 6px; }
+#live-shell .audio-input { border: 0; margin: 0; padding: 12px 0; background: transparent; }
+#live-shell .input-controls { flex-wrap: wrap; }
+#live-shell .input-controls input { min-width: 180px; flex: 1; }
+#workspace-session { position: relative; padding: 12px 20px; background: var(--panel); border-left: 3px solid var(--good); margin-bottom: 12px; flex-wrap: wrap; min-width: 0; overflow: hidden; }
+#workspace-session > div { min-width: 0; }
+#workspace-meeting-name, #workspace-source-name { overflow-wrap: anywhere; }
+#workspace-source-name { margin: 0; }
+#workspace-session-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
+#workspace-session .live-status-row { margin: 0; }
+.session-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#workspace-notices > p:not(:empty), #workspace-notices > div:not([hidden]) { margin: 10px 0; }
+#workspace-notices .recording-strip { padding: 12px; }
+#workspace-notices #meeting-save-status { width: auto; }
+#workspace-completed { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--panel); border-left: 3px solid var(--good); padding: 14px 18px; margin-bottom: 16px; }
+#workspace-completed > span { margin-right: auto; color: var(--good); font-weight: 600; }
+.workspace-toolbar { flex-wrap: wrap; margin-bottom: 12px; }
+#workspace-tabs { display: flex; gap: 6px; }
+#workspace-tabs button { background: transparent; border-color: transparent; border-bottom: 2px solid transparent; border-radius: 0; padding: 10px 18px; font-size: 15px; }
+#workspace-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 650; }
+.workspace-tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#workspace-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+#live-shell.drawer-open #workspace-body { grid-template-columns: minmax(0, 1fr) minmax(310px, 390px); }
+#workspace-content { min-width: 0; }
+body[data-page="live"] #live-shell main { display: block; padding: 0; height: clamp(480px, 66dvh, 900px); min-height: 0; }
+body[data-page="live"] #live-shell main > .left { display: flex !important; flex-direction: column; width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 0; background: var(--panel); overflow: hidden; }
+#live-shell .panel-head { flex-wrap: wrap; padding: 16px 20px; gap: 8px; }
+#live-shell .panel-head h1 { font-size: 19px; }
+#live-shell .panel-head #follow-transcript { margin-left: auto; }
+#workspace-utterance { flex: 0 0 auto; padding: 8px 20px; border-bottom: 1px solid var(--line); min-width: 0; max-height: 110px; overflow-y: auto; overscroll-behavior: contain; }
+#workspace-utterance > strong { font-size: 12px; color: var(--dim); }
+#workspace-utterance #partial { display: block; max-width: none; white-space: normal; overflow-wrap: anywhere; font-style: normal; font-size: 15px; }
+#workspace-utterance:has(#partial:empty) { display: none; }
+#live-shell .transcript-body { min-height: 0; isolation: isolate; }
+#live-shell #transcript { overscroll-behavior: contain; overflow-anchor: none; }
+.workspace-reading-options { padding: 0 12px; border-bottom: 1px solid var(--line); }
+#live-shell .reading-controls { padding: 8px; flex-wrap: wrap; }
+#live-shell .line:not(.current-sentence):not(:hover):not(:focus-within) > .sentence-edit-action { display: none; }
+.workspace-reading-options .reading-tabs { margin: 0 8px 12px; }
+#live-shell #rolling-minutes, #live-shell #live-outline { margin: 0; padding: 20px; border-radius: 0; }
+#workspace-minutes .summary-card { margin: 16px 0 0; background: var(--panel); padding: 18px; }
+#workspace-drawer { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+#live-shell[data-preparing="true"] #workspace-drawer { position: fixed; inset: 0 0 0 auto; width: min(440px, 100%); max-height: 100dvh; z-index: 30; box-shadow: -10px 0 30px #19233a24; }
+#live-shell[data-preparing="true"] #workspace-notices :is(#meeting-autosave-status, #meeting-save-status) { display: none; }
+.drawer-heading { position: sticky; top: 0; padding: 14px 18px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 2; }
+.drawer-heading h2 { font-size: 17px; }
+#workspace-drawer > div:not(.drawer-heading) { padding: 18px; }
+#workspace-drawer .sentence-inspector { border: 0; padding: 0; background: transparent; }
+#workspace-drawer .inspector-heading h2, #drawer-phone > details > summary { display: none; }
+#workspace-drawer .card { margin: 12px 0; }
+#workspace-drawer details > summary { cursor: pointer; }
+#workspace-drawer details > :not(summary) { margin-top: 10px; }
+#workspace-drawer textarea, #workspace-drawer input:not([type="checkbox"]):not([type="range"]), #workspace-drawer select { width: 100%; max-width: 100%; }
+#workspace-drawer textarea { min-height: 90px; padding: 10px; }
+#workspace-drawer .response-settings, #workspace-drawer #context-form, #workspace-drawer #topic-form { display: grid; gap: 10px; }
+#workspace-drawer #context-form { grid-template-columns: minmax(0, 1fr); }
+#workspace-drawer #context-form > button { justify-self: start; max-width: 100%; }
+#workspace-drawer #topic-form input { width: 100%; }
+#workspace-drawer .response-settings { padding: 12px 0; }
+#workspace-drawer #meeting-guidance { border: 0; padding: 0; }
+.setting-field { display: grid; gap: 6px; margin: 10px 0; font-size: 13px; }
+#workspace-processing { margin: 20px 0; padding-block: 14px; border-block: 1px solid var(--line); }
+#workspace-drawer footer { padding: 12px 0; flex-wrap: wrap; border: 0; }
+#workspace-drawer footer > label, #workspace-drawer footer > .spacer { display: none; }
+#workspace-sentence-details { margin-top: 18px; }
+#workspace-drawer #sentence-context, #workspace-drawer #sentence-timing { font-size: 12px; overflow-wrap: anywhere; }
+#workspace-drawer #pairing-panel { border: 0; padding: 0; }
+#workspace-drawer #pairing-address { min-width: 0; }
+#drawer-source > button { margin-top: 12px; }
+body[data-workspace-layout="focused"] #app > header { padding-block: 12px; }
+body[data-workspace-layout="focused"] #app > header .brand span { display: none; }
+body[data-workspace-layout="focused"] #app > header > #stop-audio { display: none; }
+body:not([data-page="live"]) #workspace-more { display: none; }
+@media (max-width: 1150px) {
+  #live-shell { padding: 18px; }
+  #live-shell.drawer-open #workspace-body { grid-template-columns: minmax(0, 1fr); }
+  #workspace-drawer { position: fixed; inset: 0 0 0 auto; width: min(460px, 100%); max-height: 100dvh; z-index: 30; box-shadow: -10px 0 30px #19233a24; }
+  .meeting-destination { grid-template-columns: auto minmax(0, 1fr); }
+  #recording-new-folder { grid-column: 2; justify-self: start; }
+}
+@media (max-width: 600px) {
+  #live-shell { padding: 12px; }
+  #workspace-preparation { padding: 16px; }
+  .preparation-heading { align-items: start; }
+  .preparation-heading .session-actions { width: auto; flex-direction: column; }
+  .preparation-heading h2 { font-size: 20px; }
+  .workspace-toolbar { align-items: stretch; }
+  .workspace-tools { gap: 4px; }
+  #workspace-drawer { width: 100%; }
+  #source-configuration label { flex-basis: 100%; }
+  #workspace-session { padding: 12px; }
+  #workspace-session > div, .session-actions { width: 100%; }
+  #workspace-tabs button { padding-inline: 16px; }
+  #live-shell button, #live-shell summary { min-height: 42px; }
+}

@@ -1,6 +1,6 @@
 # stream-filter
 
-当前源码版本 **0.3.1**。版本变化见 [CHANGELOG.md](CHANGELOG.md)，macOS 桌面构建与使用见 [桌面应用说明](docs/desktop-app.md)。持续监听工作区的设计与实现边界见 [实时工作区方案](docs/live-workspace-design.md)。
+当前源码版本 **0.3.1**。平台实现与开发入口见 [平台索引](docs/platforms/README.md)。版本变化见 [CHANGELOG.md](CHANGELOG.md)，macOS 桌面构建与使用见 [桌面应用说明](docs/platforms/macos/desktop-app.md)。持续监听工作区的设计与实现边界见 [实时工作区方案](docs/live-workspace-design.md)。
 
 流式音视频实时语义过滤与本地摘要系统。面向会议、网课等场景：ASR 流式转写之后、
 LLM 摘要之前，插入一层本地决策模型 Laya，对每个语义单元实时回答三个类型化问题——
@@ -274,6 +274,8 @@ python -m pytest tests/
 | src/stream_filter/pipeline.py、cli.py | 链路编排、事件总线和终端入口 |
 | src/stream_filter/server | 服务与页面 |
 | config、scripts | 配置、模型下载、启动与桌面构建 |
+| src/stream_filter/platforms | 公共平台合同与 macOS/Windows 私有实现 |
+| scripts/macos | macOS 捕获组件与桌面应用构建 |
 | desktop/macos | 原生桌面窗口、文件选择与服务管理 |
 | tests、fixtures、docs | 测试、音频文案与项目文档 |
 

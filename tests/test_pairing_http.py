@@ -192,3 +192,132 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
                         await ws.recv()
                 assert error.value.rcvd.code == 1008
         assert (await device.get("/api/state")).status_code == 401
+
+
+@pytest.fixture
+def connection_network(monkeypatch):
+    from types import SimpleNamespace
+
+    from stream_filter.server import pairing
+
+    mapping = {
+        "WLAN": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.20")],
+        "电脑热点": [SimpleNamespace(family=socket.AF_INET, address="192.168.137.1")],
+        "未连接": [SimpleNamespace(family=socket.AF_INET, address="10.0.0.9")],
+        "链路本地": [SimpleNamespace(family=socket.AF_INET, address="169.254.1.2")],
+    }
+    monkeypatch.setattr(pairing.psutil, "net_if_addrs", lambda: mapping)
+    monkeypatch.setattr(
+        pairing.psutil,
+        "net_if_stats",
+        lambda: {name: SimpleNamespace(isup=name != "未连接") for name in mapping},
+    )
+
+
+def connection_app(binding=None):
+    from pathlib import Path
+
+    from fastapi import FastAPI
+
+    from stream_filter.server.auth import PairingMiddleware
+    from stream_filter.server.pairing import PairingManager, create_pairing_router
+
+    manager = PairingManager()
+    app = FastAPI()
+    app.add_middleware(PairingMiddleware, manager=manager)
+    app.include_router(
+        create_pairing_router(manager, Path("src/stream_filter/server/static"), binding)
+    )
+    return app, manager
+
+
+@pytest.mark.parametrize("mode", ["unknown", "loopback", "lan"])
+async def test_connection_guidance_modes_and_legacy_contract(connection_network, mode):
+    from stream_filter.server.pairing import PairingConnection
+
+    binding = (
+        None
+        if mode == "unknown"
+        else PairingConnection(
+            "127.0.0.1" if mode == "loopback" else "0.0.0.0",
+            8427,
+            "windows",
+            "windows-source",
+            True,
+        )
+    )
+    app, _ = connection_app(binding)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
+        base_url="http://127.0.0.1:8427",
+    ) as local:
+        response = await local.get("/api/pairing/connection")
+        info = response.json()
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert info["mode"] == mode and info["port"] == 8427
+        assert set(info) == {
+            "mode",
+            "host",
+            "port",
+            "server_platform",
+            "entry",
+            "candidates",
+            "guarded",
+            "can_generate",
+        }
+        assert (await local.get("/api/pairing/status")).json() == {"local": True, "paired": False}
+        assert (await local.get("/api/pairing/addresses")).json() == {
+            "addresses": [
+                "http://10.0.0.9:8427",
+                "http://169.254.1.2:8427",
+                "http://192.168.1.20:8427",
+                "http://192.168.137.1:8427",
+            ]
+        }
+        result = await local.post(
+            "/api/pairing/token", json={"base_url": "http://192.168.137.1:8427", "target": "mobile"}
+        )
+        assert result.status_code == (409 if mode == "loopback" else 200)
+        if mode != "loopback":
+            assert [item["interface"] for item in info["candidates"]] == ["WLAN", "电脑热点"]
+            assert result.json()["url"].startswith(
+                "http://192.168.137.1:8427/pair?target=mobile#token="
+            )
+        if mode == "unknown":
+            # A legacy caller still accepts loopback invitations with the original response shape.
+            old = await local.post("/api/pairing/token", json={"base_url": "http://127.0.0.1:8427"})
+            assert old.status_code == 200 and set(old.json()) == {
+                "token",
+                "url",
+                "expires_in",
+                "qr_svg",
+            }
+        if mode == "lan":
+            assert (
+                await local.post("/api/pairing/token", json={"base_url": "http://127.0.0.1:8427"})
+            ).status_code == 422
+            assert (
+                await local.post(
+                    "/api/pairing/token", json={"base_url": "http://192.168.137.1:8301"}
+                )
+            ).status_code == 422
+
+
+async def test_connection_metadata_local_only_and_bound_address_scope(connection_network):
+    from stream_filter.server.pairing import PairingConnection, connection_addresses
+
+    assert [item["address"] for item in connection_addresses("192.168.137.1", 8427, "http")] == [
+        "192.168.137.1"
+    ]
+    app, manager = connection_app(
+        PairingConnection("0.0.0.0", 8427, "windows", "windows-source", True)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("192.168.137.8", 1)),
+        base_url="http://127.0.0.1:8427",
+    ) as phone:
+        assert (await phone.get("/api/pairing/connection")).status_code == 403
+        credential = manager.redeem(manager.issue("http://127.0.0.1:8427")["token"])
+        phone.cookies.set(COOKIE_NAME, credential)
+        assert (await phone.get("/api/pairing/connection")).status_code == 403
+        assert (await phone.get("/api/pairing/status")).json() == {"local": False, "paired": True}

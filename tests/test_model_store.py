@@ -78,3 +78,46 @@ async def test_download_rejects_unknown_and_installed(tmp_path: Path):
         "model": "sensevoice",
         "state": "already_installed",
     }
+
+
+def test_custom_download_directory_retains_existing_model_search(tmp_path):
+    original = tmp_path / "repository"
+    selected = tmp_path / "chosen model folder"
+    store = ModelStore([original], original, models_directory=selected)
+    whisper = original / CATALOG["faster-whisper-small"]["target"]
+    whisper.mkdir(parents=True)
+    for name in CATALOG["faster-whisper-small"]["required_files"]:
+        (whisper / name).write_bytes(b"existing")
+    assert store.target_for("qwen3") == selected / "asr/qwen3"
+    assert store.installed("faster-whisper-small")
+    assert store.target_for("faster-whisper-small") == whisper
+    chosen_whisper = selected / "asr/whisper-small"
+    chosen_whisper.mkdir(parents=True)
+    for name in CATALOG["faster-whisper-small"]["required_files"]:
+        (chosen_whisper / name).write_bytes(b"chosen")
+    assert store.target_for("faster-whisper-small") == chosen_whisper
+
+
+def test_legacy_download_layout_is_unchanged(tmp_path):
+    store = ModelStore([tmp_path], tmp_path)
+    assert store.models_directory == tmp_path / "models"
+    assert store.target_for("qwen3") == tmp_path / "models/asr/qwen3"
+
+
+async def test_download_writes_to_selected_directory_without_network(monkeypatch, tmp_path):
+    selected = tmp_path / "chosen"
+    store = ModelStore([tmp_path / "old"], tmp_path / "old", models_directory=selected)
+
+    def local_download(entry, target):
+        assert target == selected / "asr/qwen3-1.7b"
+        for name in entry["required_files"]:
+            output = target / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"local-test-fixture")
+
+    monkeypatch.setattr(store, "_download_huggingface", local_download)
+    await store.download("qwen3-recheck")
+    await store.wait()
+    assert store.progress["state"] == "done"
+    assert store.installed("qwen3-recheck")
+    assert not (tmp_path / "old").exists()

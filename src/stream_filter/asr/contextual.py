@@ -45,11 +45,9 @@ class ContextualDecoder:
     def _load_model(self):
         config = self.config
         if self.runtime == "mlx":
-            import mlx.core as mx
-            from mlx_audio.stt.utils import load_model
+            from stream_filter.platforms.macos.qwen3 import load_model
 
-            mx.set_cache_limit(64 * 1024 * 1024)
-            self.recognizer = load_model(str(resolve(config["qwen3_model_dir"])))
+            self.recognizer = load_model(resolve(config["qwen3_model_dir"]))
             return
         if self.runtime != "onnx":
             raise ValueError("Qwen3运行方式必须为mlx或onnx")
@@ -87,15 +85,9 @@ class ContextualDecoder:
         requested_language = self.config.get("qwen3_language", "auto")
         language = None if requested_language == "auto" else requested_language
         if self.runtime == "mlx":
-            result = self.recognizer.generate(
-                np.asarray(audio, dtype=np.float32),
-                language=language,
-                system_prompt=hint,
-                max_tokens=512,
-                temperature=0.0,
-            )
-            if result.generation_tokens >= 512:
-                raise RuntimeError("识别输出达到长度上限，音频已保留，请缩短识别语段")
+            from stream_filter.platforms.macos.qwen3 import generate
+
+            result = generate(self.recognizer, audio, language=language, hint=hint)
         else:
             stream = self.recognizer.create_stream()
             stream.set_option("hotwords", hint)

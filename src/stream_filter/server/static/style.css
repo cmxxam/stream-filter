@@ -919,3 +919,11 @@ body.danmaku-mode #app { width: 100%; margin: 0; }
 /* 主题点击效果层：外观与动画由当前主题的 CSS 定义 */
 #theme-fx-root { position: fixed; inset: 0; pointer-events: none; z-index: 9990; overflow: hidden; }
 .theme-fx-ripple { position: absolute; transform: translate(-50%, -50%); pointer-events: none; }
+
+#pairing-mode { font-weight: 700; }
+#pairing-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.pairing-address-choice { text-align: left; overflow-wrap: anywhere; }
+#pairing-mode-detail, #pairing-platform-note { color: var(--muted, #666); }
+#pairing-help { margin: 12px 0; }
+#pairing-help-content { line-height: 1.7; max-height: 420px; overflow-y: auto; }
+#pairing-help-content pre { overflow-x: auto; padding: 10px; background: #f5f3ef; color: #222; }
