@@ -1522,7 +1522,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     const response = await fetch("/api/pairing/token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url: $("pairing-address").value.trim() }),
+      body: JSON.stringify({ base_url: $("pairing-address").value.trim(), ...($("pairing-mobile").checked ? {target: "mobile"} : {}) }),
     });
     const result = await response.json();
     if (!response.ok) { $("pairing-status").textContent = result.detail; return; }

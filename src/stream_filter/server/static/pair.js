@@ -3,7 +3,8 @@
   const input = document.getElementById("pair-token");
   const status = document.getElementById("pair-status");
   const token = new URLSearchParams(location.hash.slice(1)).get("token");
-  history.replaceState(null, "", "/pair");
+  const mobile = new URLSearchParams(location.search).get("target") === "mobile";
+  history.replaceState(null, "", mobile ? "/pair?target=mobile" : "/pair");
 
   async function redeem(value) {
     const button = form.querySelector("button");
@@ -18,7 +19,7 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail);
       input.value = "";
-      location.replace("/");
+      location.replace(mobile ? "/mobile" : "/");
     } catch (error) {
       status.textContent = "配对失败：" + error.message;
       button.disabled = false;

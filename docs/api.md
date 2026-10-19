@@ -87,6 +87,18 @@ HTTP 局域网连接没有传输加密；使用 HTTPS 时 cookie 同时标记 Se
 设备凭据失效后，SSE 发送 `pairing_required` 并结束连接，界面转到配对页面；
 WebSocket 在下一次消息处理时以 1008 关闭。SSE 空闲连接最多 15 秒后检查凭据。
 
+## 手机副屏入口
+
+独立页面为`/mobile`（也接受`/mobile/`）。未配对设备跳转`/pair?target=mobile`，原`/`首页仍为桌面工作区。
+
+`POST /api/pairing/token`增加可选`target: "mobile"`，生成`/pair?target=mobile#token=...`；省略时原链接及落地行为不变。配对页只识别固定mobile目标，其他查询值不能指定任意跳转地址。邀请、cookie、撤销和有效期沿用原合同。
+
+`GET /api/mobile/snapshot`仅本机或已配对设备可读，返回`session_id/cursor/meeting/live/sentences/current_preview/latest_minutes/saved/stats/capabilities`。meeting为当前会议；服务重启后没有当前会议时可读取最近可见的保存记录，无记录为null。受锁保护的记录返回`meeting: {id,readable:false}`且不返回原文、预览或小结。快照无保存、推理或生成副作用，不返回数据目录和凭据。
+
+sentences按本场会议过滤，包含source_id、text、revised、revision、start/end、speaker和decisions。判断按source_ids关联，source_revisions说明适用原稿版本。live仅包含录制状态与展示字段，analysis_backlog沿用实际积压信息；seconds为当前采集段时长，duration_s为已保存会议音频时长，不能无条件相加。saved为实际保存的句数、文件更新时间及结束状态；stats只统计本场原文，行动项显示以当前版本判断为准。
+
+手机先建立事件流并暂存事件，再加载快照；cursor对应快照内存复制时点，丢弃已覆盖事件后合并增量。重连、stream_gap或恢复前台重新加载；配对失效停止读取并清除手机视图。手机字号/阅读筛选只在客户端生效，本阶段没有开放新的远程录制和参数写入权限。实现与使用范围见[手机实时副屏](mobile-companion.md)。
+
 ## SSE：`GET /events`
 
 `text/event-stream`，每条消息为 `id: <event_id>\ndata: <JSON>\n\n`，

@@ -55,6 +55,11 @@ class EventBus:
         self._stream_id = uuid.uuid4().hex
         self._seq = 0
 
+    @property
+    def cursor(self) -> str:
+        """Read-only position for a snapshot copied on the event-loop thread."""
+        return f"{self._stream_id}:{self._seq}"
+
     def subscribe(self, last_event_id: str | None = None) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=self._history_max + 1)
         start = 0

@@ -14,6 +14,7 @@ from stream_filter.server.app import create_app
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8301)
+    parser.add_argument("--lan", action="store_true", help="显式启用局域网手机连接；默认仅本机")
     parser.add_argument(
         "--data-dir", type=Path, default=REPO_ROOT / ".local/platforms/windows/data"
     )
@@ -42,7 +43,7 @@ def main():
     model_store = create_model_store(Path(config["models_directory"]))
     uvicorn.run(
         create_app(config, model_store=model_store),
-        host="127.0.0.1",
+        host="0.0.0.0" if args.lan else "127.0.0.1",
         port=args.port,
         proxy_headers=False,
     )

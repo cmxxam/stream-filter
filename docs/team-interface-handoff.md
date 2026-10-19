@@ -36,6 +36,8 @@ A 修改 `pipeline.py`、`server/app.py`、`server/auth.py`、`asr/engine.py`、
 
 B 修改 `platforms/windows/audio.py` 及 Windows 测试；手机新增页面与资源放 `server/static/mobile/`，独立维护手机测试。已有公共页面、配对组件与公共样式的修改先提供需求，由 A 统一接入，双方不同时修改同一文件。
 
+手机阶段一新增独立`/mobile`及`/api/mobile/snapshot`，复用现有配对与事件；可选mobile邀请目标保持旧默认行为。经用户批准的接入范围包含只读快照、固定落地重定向、桌面配对目标选项及EventBus只读游标，不改变采集/模型/调度或既有本机控制权限。客户端与最小检查位于`server/static/mobile/`及`tests/mobile/`；Windows显式`--lan`入口与Mac默认启动保持分离。真实平台与手机完成状态仍以验收材料为准，不能仅因接口已实现标记手机全部完成。详细合同见[手机实时副屏](mobile-companion.md)和[服务接口](api.md)。
+
 ## 已有合同与缺口
 
 | 接口 | 当前事实 | 尚缺 |

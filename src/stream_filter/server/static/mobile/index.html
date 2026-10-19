@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>声页 · 手机副屏</title>
+  <link rel="stylesheet" href="/static/mobile/style.css">
+</head>
+<body>
+  <header><a class="brand" href="/mobile">声页 <span>手机副屏</span></a><button id="logout">退出配对</button></header>
+  <main>
+    <div class="eyebrow"><span id="connection" role="status">正在连接电脑…</span><span>声音与记录保存在电脑</span></div>
+    <h1 id="meeting-title">等待会议</h1><p id="meeting-state" role="status">正在读取当前会议。</p>
+    <p id="error" role="alert" hidden></p>
+    <button id="retry" hidden>重新读取</button>
+    <section class="current" aria-labelledby="current-title"><div class="section-title"><h2 id="current-title">当前发言</h2><span id="preview-state">等待发言</span></div><p id="current-text">连接后在这里跟随会议。</p><p id="current-decision" class="muted"></p></section>
+    <details class="preferences"><summary>阅读设置 · 仅本手机</summary><div class="preference-fields"><label for="font-size">字号 <output id="font-value">20</output><input id="font-size" type="range" min="16" max="30" value="20"></label><label for="reading-filter">阅读范围<select id="reading-filter"><option value="all">完整原文</option><option value="important">重点与行动项</option><option value="actions">行动项</option></select></label></div><p class="muted">待分析的原句仍会显示。这里的选择不修改电脑过滤强度。</p></details>
+    <section aria-labelledby="transcript-title"><div class="section-title"><h2 id="transcript-title">本场原文</h2><button id="follow" aria-pressed="true">停止跟随</button></div><p id="stats" class="muted">0 句原文</p><div id="transcript" role="region" aria-label="本场完整原文" tabindex="0"><p class="empty">等待电脑开始录制。</p></div><p id="saved" role="status" class="muted">等待保存信息</p></section>
+    <section id="inspector" aria-labelledby="inspector-title" hidden><div class="section-title"><h2 id="inspector-title">这句的判断</h2><button id="close-inspector">收起</button></div><p id="selected-source" class="muted"></p><blockquote id="selected-text"></blockquote><dl id="selected-facts"></dl><p id="selected-reasons" class="muted"></p><details><summary>原始识别与上下文</summary><p id="original-text"></p><p id="previous-text" class="muted"></p><p id="next-text" class="muted"></p></details></section>
+    <section aria-labelledby="minutes-title"><div class="section-title"><h2 id="minutes-title">最近过程小结</h2><span id="minutes-state" class="muted"></span></div><div id="minutes"><p class="empty">尚无已保存的小结。</p></div></section>
+  </main>
+  <footer>电脑负责录制与处理 · 手机阅读选项不会改变电脑配置</footer>
+  <script type="module" src="/static/mobile/app.js"></script>
+</body></html>

@@ -75,6 +75,7 @@ from stream_filter.server.content import (
 from stream_filter.server.events import create_event_router
 from stream_filter.server.live_audio import LiveAudioSession
 from stream_filter.server.meetings import MeetingError, MeetingStore
+from stream_filter.server.mobile import create_mobile_router
 from stream_filter.server.model_store import ModelStore
 from stream_filter.server.pairing import PairingManager, create_pairing_router
 from stream_filter.server.quality import (
@@ -1274,6 +1275,9 @@ def create_app(
     app.add_middleware(PairingMiddleware, manager=pairing)
     app.include_router(create_pairing_router(pairing, STATIC_DIR))
     app.include_router(create_event_router(pipeline.bus, pairing))
+    app.include_router(
+        create_mobile_router(pipeline, live, meetings, lambda: active_meeting, STATIC_DIR)
+    )
 
     async def forward_results(results):
         async for front in results:

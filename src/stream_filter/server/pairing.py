@@ -4,6 +4,7 @@ import math
 import secrets
 import socket
 import time
+from typing import Literal
 from urllib.parse import urlsplit
 
 import psutil
@@ -115,6 +116,7 @@ class PairingManager:
 
 class PairingInvitation(BaseModel):
     base_url: str = Field(min_length=1, max_length=256)
+    target: Literal["mobile"] | None = None
 
 
 class PairingRedemption(BaseModel):
@@ -158,6 +160,8 @@ def create_pairing_router(manager: PairingManager, static_dir) -> APIRouter:
             if url.port != request.scope["server"][1]:
                 raise ValueError("配对地址端口必须与当前服务端口一致")
             invitation = manager.issue(body.base_url)
+            if body.target == "mobile":
+                invitation["url"] = invitation["url"].replace("/pair#", "/pair?target=mobile#")
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         qr = QRCode(border=4)
