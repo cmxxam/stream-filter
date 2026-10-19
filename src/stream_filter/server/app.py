@@ -65,6 +65,7 @@ from stream_filter.platforms.factory import (
 from stream_filter.platforms.factory import audio_sources as platform_audio_sources
 from stream_filter.server.archived_recheck import ArchivedAudioRechecker
 from stream_filter.server.auth import PairingMiddleware, connection_authorized
+from stream_filter.server.browser_capture import BrowserCapture
 from stream_filter.server.content import (
     StructureEdit,
     TranslationRequest,
@@ -112,6 +113,11 @@ class LiveStart(BaseModel):
         if self.source == "system" and self.pid != 0:
             raise ValueError("system 使用 device_index，不使用应用 pid")
         return self
+
+
+class AudioStop(BaseModel):
+    meeting_id: str | None = None
+    capture_id: str | None = None
 
 
 class SessionContext(BaseModel):
@@ -562,6 +568,29 @@ def create_app(
         lambda: summarizer.backend if summarizer is not None else None,
     )
     active_meeting: dict | None = None
+    browser_capture: BrowserCapture | None = None
+
+    def _input_status():
+        if browser_capture is not None and (
+            active_meeting is not None
+            and active_meeting["id"] == browser_capture.status["meeting_id"]
+        ):
+            return browser_capture.snapshot()
+        if active_meeting is not None:
+            native = active_meeting.get("kind") == "live"
+            paused = bool(active_meeting.get("paused"))
+            return {
+                "kind": "live" if native else "file",
+                "meeting_id": active_meeting["id"],
+                "capture_id": live.status.get("run_id") if native else None,
+                "state": "paused" if paused else live.status["state"] if native else "processing",
+                "name": live.status.get("name") if native else "已有材料",
+                "seconds": live.status.get("seconds", 0) if native else 0,
+                "can_pause": native and live.status["state"] == "listening",
+                "can_stop": True,
+            }
+        return None
+
     media_path: Path | None = None
     media_files: dict[str, Path] = {}
     current_media_id: str | None = None
@@ -1029,9 +1058,16 @@ def create_app(
         emit({"type": "meeting_save_progress", "state": "saving", "id": meeting_id})
         new_audio = []
         audio_sources = []
-        pending_audio = active_meeting.pop("pending_audio", [])
+        pending_audio = (
+            active_meeting.get("pending_audio", [])
+            if active_meeting.get("kind") == "browser"
+            else active_meeting.pop("pending_audio", [])
+        )
+        archived = active_meeting.setdefault("archived_audio", {})
         for source in pending_audio:
-            name, references = _archive_audio(meeting_id, source)
+            if source not in archived:
+                archived[source] = _archive_audio(meeting_id, source)
+            name, references = archived[source]
             new_audio.append(name)
             audio_sources.extend(references)
         payload["new_audio"] = new_audio
@@ -2213,6 +2249,8 @@ def create_app(
 
     async def _start_live(body: LiveStart, expected=None):
         nonlocal active_meeting
+        if active_meeting is not None and active_meeting.get("kind") == "browser":
+            raise HTTPException(409, "请先结束并保存浏览器麦克风会议")
         validate_audio_source(body.source)
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
             raise HTTPException(status_code=409, detail="请先在模型管理下载 Laya 决策模型")
@@ -2493,7 +2531,7 @@ def create_app(
         return _rules_changed()
 
     async def contextual_ws(ws: WebSocket):
-        nonlocal active_meeting
+        nonlocal active_meeting, browser_capture
         directory = (
             Path(asr.config.get("recording_directory", data_root("Recordings"))) / uuid.uuid4().hex
         )
@@ -2504,7 +2542,7 @@ def create_app(
         _begin_meeting_rules(active_meeting["id"])
         active_meeting.update(
             {
-                "kind": "file",
+                "kind": "browser",
                 "pending_audio": [str(journal.path)],
                 "journal": journal,
                 "start_source_id": max(
@@ -2513,21 +2551,51 @@ def create_app(
                 "start_partial_index": len(pipeline.partial_log),
             }
         )
+        capture = BrowserCapture(active_meeting["id"], pipeline.bus.publish)
+        browser_capture = capture
+        contextual = asr.config.get("online_provider", "local") != "local" or asr.config.get(
+            "live_backend"
+        ) in {"qwen3", "zipformer"}
 
         async def consume():
+            if not contextual:
+                processor = asr.new_processor()
+                pump = None
+                try:
+                    results = await processor.create_tasks()
+                    pump = asyncio.create_task(forward_results(results))
+                    async for chunk in journal.chunks(8192):
+                        await processor.process_audio(chunk)
+                    await processor.process_audio(None)
+                    await pump
+                    await pipeline.finish_input()
+                finally:
+                    if pump is not None and not pump.done():
+                        pump.cancel()
+                        await asyncio.gather(pump, return_exceptions=True)
+                    await processor.cleanup()
+                return
             live.journal = journal
             live.processed_seconds = 0
+            live.stop_requested = False
+            live.status_sink = capture.update
             live.reset_verification()
             await live._consume(journal, 0)
 
         consumer = asyncio.create_task(consume())
+        stopper = asyncio.create_task(capture.stop_requested.wait())
         receiving = None
+        failure = None
         try:
+            capture.update(state="listening")
+            await ws.send_json({"type": "input_status", **capture.snapshot()})
             while True:
                 receiving = asyncio.create_task(ws.receive())
                 done, _ = await asyncio.wait(
-                    {receiving, consumer}, return_when=asyncio.FIRST_COMPLETED
+                    {receiving, consumer, stopper}, return_when=asyncio.FIRST_COMPLETED
                 )
+                if stopper in done:
+                    break
                 if consumer in done:
                     await consumer
                     raise RuntimeError("识别任务提前结束，已接收的录音保留")
@@ -2540,68 +2608,65 @@ def create_app(
                 pcm = message.get("bytes")
                 if pcm:
                     journal.append(pcm)
+                    capture.progress(journal.written)
+        except Exception as error:
+            failure = str(error) or type(error).__name__
         finally:
+            capture.stop()
             if receiving is not None and not receiving.done():
                 receiving.cancel()
                 await asyncio.gather(receiving, return_exceptions=True)
+            stopper.cancel()
+            await asyncio.gather(stopper, return_exceptions=True)
             journal.finish()
+            capture.update(state="processing", seconds=round(journal.written / 32000, 1))
             try:
                 await consumer
+            except Exception as error:
+                failure = str(error) or type(error).__name__
             finally:
+                live.status_sink = None
                 journal.close()
+                capture.update(state="saving")
                 await asyncio.to_thread(
                     _save_active_meeting, journal.written / 32000, asyncio.get_running_loop()
                 )
+            capture.status.update(error=failure, saved=True)
 
     @app.websocket("/ws/audio")
     async def ws_audio(ws: WebSocket):
+        nonlocal browser_capture
         await ws.accept()
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
             await ws.close(code=1008, reason="请先下载 Laya 决策模型")
             return
         await auto_rechecks.wait_current()
-        if audio_lock.locked() or file_tasks:
+        if audio_lock.locked() or file_tasks or active_meeting is not None:
             await ws.close(code=1008, reason="已有音频正在转写")
             return
         await audio_lock.acquire()
-        if asr.config.get("online_provider", "local") != "local" or asr.config.get(
-            "live_backend"
-        ) in {"qwen3", "zipformer"}:
-            try:
-                await contextual_ws(ws)
-            finally:
-                audio_lock.release()
-            return
-        processor = asr.new_processor()
-        pump = None
+        browser_capture = None
         try:
-            results = await processor.create_tasks()
-            pump = asyncio.create_task(forward_results(results))
-            while True:
-                message = await ws.receive()
-                if message["type"] == "websocket.disconnect":
-                    await processor.process_audio(None)
-                    break
-                if not connection_authorized(ws, pairing):
-                    await ws.close(code=1008, reason="设备配对已失效")
-                    await processor.process_audio(None)
-                    break
-                if "bytes" in message and message["bytes"]:
-                    await processor.process_audio(message["bytes"])
-                elif message.get("text") == "finish":
-                    await processor.process_audio(None)
-                    break
-        except WebSocketDisconnect:
-            await processor.process_audio(None)
+            await contextual_ws(ws)
+        except Exception as error:
+            if browser_capture is not None:
+                browser_capture.status.update(error=str(error) or type(error).__name__)
+            else:
+                await ws.close(code=1011, reason="无法创建麦克风录音，请检查保存目录和服务日志")
         finally:
+            live.status_sink = None
+            audio_lock.release()
+            if browser_capture is not None:
+                capture = browser_capture
+                capture.update(
+                    state="error" if capture.status["error"] else "completed",
+                    can_stop=active_meeting is not None,
+                )
+                capture.finished.set()
             try:
-                if pump is not None:
-                    await pump
-            finally:
-                try:
-                    await processor.cleanup()
-                finally:
-                    audio_lock.release()
+                await ws.close()
+            except (RuntimeError, WebSocketDisconnect):
+                pass
 
     @app.websocket("/ws/events")
     async def ws_events(ws: WebSocket):
@@ -2638,6 +2703,8 @@ def create_app(
     @app.post("/api/subtitle/import", status_code=202)
     async def subtitle_import(body: SubtitleImport):
         nonlocal active_meeting
+        if active_meeting is not None and active_meeting.get("kind") == "browser":
+            raise HTTPException(409, "请先结束并保存浏览器麦克风会议")
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
             raise HTTPException(status_code=409, detail="请先在模型管理下载 Laya 决策模型")
         if file_tasks or audio_lock.locked():
@@ -2709,6 +2776,8 @@ def create_app(
     @app.post("/api/file")
     async def play_file(body: dict):
         nonlocal media_path, current_media_id, active_meeting
+        if active_meeting is not None and active_meeting.get("kind") == "browser":
+            raise HTTPException(409, "请先结束并保存浏览器麦克风会议")
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
             raise HTTPException(status_code=409, detail="请先在模型管理下载 Laya 决策模型")
         await auto_rechecks.wait_current()
@@ -2794,7 +2863,35 @@ def create_app(
         return {"started": True, "path": str(path)}
 
     @app.post("/api/audio/stop")
-    async def stop_audio():
+    async def stop_audio(body: AudioStop | None = None):
+        current = _input_status()
+        if body is not None and (
+            (body.meeting_id is not None and body.meeting_id != (current or {}).get("meeting_id"))
+            or (
+                body.capture_id is not None and body.capture_id != (current or {}).get("capture_id")
+            )
+        ):
+            raise HTTPException(409, "当前会议或采集已变化，请刷新状态后操作")
+        if current and current["kind"] == "browser_microphone":
+            capture = browser_capture
+            if capture.finished.is_set():
+                # A previous save failed. Retain the meeting and PCM until retry succeeds.
+                capture.finished.clear()
+                capture.update(state="saving", can_stop=False, error=None)
+                try:
+                    await asyncio.to_thread(
+                        _save_active_meeting, capture.status["seconds"], asyncio.get_running_loop()
+                    )
+                except Exception as error:
+                    capture.update(state="error", can_stop=True, error=str(error))
+                    raise HTTPException(500, "保存失败：" + str(error)) from error
+                else:
+                    capture.update(state="completed", can_stop=False, saved=True, error=None)
+                finally:
+                    capture.finished.set()
+                return {"stopped": True, "state": "stopped", "input": capture.snapshot()}
+            capture.stop()
+            return {"stopped": False, "state": "stopping", "input": capture.snapshot()}
         if active_meeting is not None and active_meeting.get("paused"):
             active_meeting["paused"] = False
             await asyncio.to_thread(_save_active_meeting, 0, asyncio.get_running_loop())
@@ -3411,7 +3508,13 @@ def create_app(
 
     app.include_router(
         create_mobile_router(
-            pipeline, live, meetings, lambda: active_meeting, STATIC_DIR, _mobile_operations
+            pipeline,
+            live,
+            meetings,
+            lambda: active_meeting,
+            STATIC_DIR,
+            _mobile_operations,
+            get_input=_input_status,
         )
     )
 

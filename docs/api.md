@@ -286,7 +286,11 @@ decision 新增 `source_ids: array[int]`、`start: number|null`、`end: number|n
 
 ### POST /api/audio/stop
 
-请求 JSON `{}`，没有必填业务字段。返回 `stopped: bool`。停止当前文件或系统声音输入，等待正在进行的文件操作、末尾识别、逐句分析和资源关闭；不表示浏览器 `/ws/audio` 会话已经结束，浏览器输入需发送 finish。仅本机调用。
+请求 JSON `{}`，没有必填业务字段，原生输入原有响应保持兼容。也可传入可选 `meeting_id/capture_id`，任一指定标识与当前输入不一致时返回409，防止旧页面结束新会议。仅本机调用，手机不能直接调用。
+
+浏览器 `/ws/audio` 也可由此入口结束；首次返回 `{stopped:false,state:"stopping",input:{...}}` 表示已请求停止收音，尾句处理与保存继续进行。所有电脑页面通过 `input_status` 事件或快照查看进度，直到归档，不将该响应视为保存成功。原页面释放麦克风与连接；原有 `finish` 和断线收尾仍有效。保存失败保留会议、PCM和重试入口，同一接口可重试保存。浏览器输入本轮不支持暂停续录。
+
+`GET /api/mobile/snapshot` 新增可选 `input`（空闲为null）：`kind` 为 `browser_microphone/live/file`，以及 `meeting_id/capture_id/name/state/seconds/can_pause/can_stop`；浏览器状态为starting/listening/stopping/processing/saving/completed/error，错误可带error。浏览器状态变化广播 `input_status`，同一capture_id下revision递增，用于避免迟到快照回退状态；不覆盖 `/api/audio/live` 的原生设备字段或语义。`seconds` 是本段采集时长。原有快照字段、锁保护和手机操作权限保持；新增状态不是手机控制授权。
 
 ### POST /api/profile
 

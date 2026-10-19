@@ -40,8 +40,12 @@ class LiveAudioSession:
         self.verify_stats = {"checked": 0, "agree": 0, "corrected": 0, "errors": 0}
         self.status = {"state": "idle", "name": None, "seconds": 0, "level": 0, "error": None}
         self.on_finished = None  # 监听会话结束时由服务层回调（保存会议记录）
+        self.status_sink = None  # Browser capture uses its own status, under the audio lock.
 
     def publish(self, **fields):
+        if self.status_sink is not None:
+            self.status_sink(**fields)
+            return
         self.status.update(fields)
         self.pipeline.bus.publish({"type": "live_audio", **self.status})
 
@@ -145,9 +149,13 @@ class LiveAudioSession:
     def reset_verification(self):
         self.verify_billed = 0.0
         self.verify_stats = {"checked": 0, "agree": 0, "corrected": 0, "errors": 0}
-        self.status.update(
+        fields = dict(
             verify_error=None, verify_stats=dict(self.verify_stats), verify_billed_seconds=0
         )
+        if self.status_sink is not None:
+            self.publish(**fields)
+        else:
+            self.status.update(fields)
 
     def _verification_completed(self, task):
         self.verify_tasks.discard(task)

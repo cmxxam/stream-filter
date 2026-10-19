@@ -110,7 +110,9 @@ class MobileRevision(MobileTarget):
     expected_revision: int = Field(ge=0, strict=True)
 
 
-def create_mobile_router(pipeline, live, meetings, get_active, static_dir, operations=None):
+def create_mobile_router(
+    pipeline, live, meetings, get_active, static_dir, operations=None, get_input=None
+):
     router = APIRouter()
 
     async def operate(action, body=None, source_id=None):
@@ -176,6 +178,8 @@ def create_mobile_router(pipeline, live, meetings, get_active, static_dir, opera
             "stats": {"sentences": 0, "action_items": 0},
             "capabilities": {"read": True, "local_reading_preferences": True, "control": False},
         }
+        if get_input is not None:
+            result["input"] = copy.deepcopy(get_input())
         if not meeting_id:
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
         live_fields = (

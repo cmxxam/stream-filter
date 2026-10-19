@@ -16,7 +16,7 @@ export function createTranscriptView(box) {
     latest.textContent = unread ? "回到最新（" + unread + " 个新片段）" : "回到最新";
   }
   function render() {
-    const lines = [...box.querySelectorAll(".line")];
+    const lines = [...box.querySelectorAll(".line:not(.live-preview)")];
     let visible = 0;
     let actionCount = 0;
     for (const line of lines) {
@@ -30,7 +30,7 @@ export function createTranscriptView(box) {
       actionCount + " 个 · 显示 " + visible + " 个";
     empty.hidden = visible > 0;
     empty.textContent = lines.length ? "当前筛选没有匹配片段。调整筛选可查看原文。" :
-      "等待会议内容。展开音频输入，选择麦克风或音频文件开始。";
+      "等待会议内容。先选择声音来源并开始录制，或从“其他输入”处理已有材料。";
     if (following) box.scrollTop = box.scrollHeight;
     controls();
   }

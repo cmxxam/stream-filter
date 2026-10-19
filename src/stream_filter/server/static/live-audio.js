@@ -35,6 +35,7 @@ export function createLiveAudio() {
     if (!$("response-budget").reportValidity()) throw Error("语段等待必须为2至45秒");
     const policy = await request("/api/audio/response-policy", {preset: $("response-preset").value, max_wait_s: Number($("response-budget").value), rolling_summary_s: Number($("rolling-summary").value)});
     responseDirty = false;
+    if ($("workspace-response-status")) $("workspace-response-status").textContent = "处理与小结设置已生效。";
     const rolling = policy.rolling_summary_s
       ? `滚动小结每 ${policy.rolling_summary_s >= 60 ? policy.rolling_summary_s / 60 + " 分钟" : policy.rolling_summary_s + " 秒"}一次。`
       : "会中不滚动小结，结束后出完整总结。";
@@ -68,6 +69,11 @@ export function createLiveAudio() {
     source.disabled = currentState === "stopping";
     $("response-preset").disabled = active;
     $("response-budget").disabled = active;
+    $("rolling-summary").disabled = active;
+    if ($("workspace-apply-response")) $("workspace-apply-response").disabled = active;
+    if ($("workspace-response-status") && active && !responseDirty) {
+      $("workspace-response-status").textContent = "录制中不可修改；暂停并等待尾句处理完成后应用。";
+    }
     $("refresh-sources").disabled = currentState === "stopping";
     $("recording-quick-controls").hidden = !active && !resumable;
     $("recording-quick-status").textContent = $("live-state").textContent + " · " + $("live-elapsed").textContent;
@@ -77,7 +83,9 @@ export function createLiveAudio() {
     $("compact-pause").disabled = pause.disabled;
     $("compact-resume").disabled = !resumable || start.disabled;
     $("compact-stop").disabled = stop.disabled;
+    document.dispatchEvent?.(new CustomEvent("live-ui-state", {detail: {status: lastStatus, paused: resumable}}));
   }
+  let lastStatus = {state: "idle", seconds: 0, level: 0};
   async function refresh() {
     const previous = source.value;
     const result = await request("/api/audio/sources");
@@ -105,6 +113,7 @@ export function createLiveAudio() {
     buttons();
   }
   function update(event) {
+    lastStatus = event;
     currentState = event.state;
     active = ["starting", "listening", "reconnecting", "switching", "stopping"].includes(event.state);
     $("live-state").textContent = states[event.state];
@@ -132,7 +141,10 @@ export function createLiveAudio() {
   source.addEventListener("change", buttons);
   $("recording-quick-pause").onclick = () => pause.click();
   $("recording-quick-resume").onclick = () => start.click();
-  $("recording-quick-stop").onclick = () => stop.click();
+  $("recording-quick-stop").onclick = () => {
+    const sharedStop = $("workspace-stop");
+    (sharedStop || stop).click();
+  };
   $("refresh-sources").addEventListener("click", refresh);
   $("audio-permission").addEventListener("click", async () => {
     await request("/api/audio/permission", {});
@@ -196,5 +208,10 @@ export function createLiveAudio() {
     }
     update(status);
   }
-  return {update, restore, syncSettings};
+  for (const id of ["response-preset", "response-budget", "rolling-summary"]) {
+    $(id).addEventListener("change", () => {
+      if ($("workspace-response-status")) $("workspace-response-status").textContent = "已编辑，尚未应用；开始或继续录制时也会应用。";
+    });
+  }
+  return {update, restore, syncSettings, applyResponse};
 }

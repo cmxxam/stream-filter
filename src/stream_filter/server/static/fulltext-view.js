@@ -8,6 +8,7 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
   const comparisons = new Map();
   const player = $("recording-player");
   let selected = null;
+  let meetingId = null;
   let currentPreview = null;
   let recheckSelection = null;
   const recheckBox = document.createElement("details");
@@ -46,6 +47,21 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
   const correctionDraft = item => textDraft("live-correction:" + key(item.event), item.event.revised ?? item.event.text, item.event.revision || 0);
   const clock = seconds => seconds == null ? "直播" :
     Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+  function setMeeting(id) {
+    if (!id || meetingId === id) return;
+    meetingId = id;
+    sentences.clear(); decisions.clear(); selected = null; currentPreview = null;
+    following = true; box.replaceChildren(); audioComparison.clear();
+    $("document-count").textContent = "等待本场原文";
+    $("current-sentence").textContent = "等待本场发言。";
+    $("sentence-correction").value = "";
+    $("sentence-correction-save").disabled = true;
+    transcriptView.reset();
+  }
+  function owns(event) {
+    if (event.meeting_id && meetingId && event.meeting_id !== meetingId) return false;
+    return !event.source_ids?.length || event.source_ids.some(id => sentences.has(event.session_id + ":" + id));
+  }
   function inspect(item) {
     if (selected !== item) { recheckSelection = null; audioComparison.clear(); }
     if (selected) selected.line.classList.remove("current-sentence");
@@ -53,6 +69,17 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
     document.dispatchEvent(new CustomEvent("sentence-inspected", {detail: {...item.event, following}}));
     item.line.classList.add("current-sentence");
     $("current-sentence").textContent = item.event.revised ?? item.event.text;
+    if ($("workspace-original-text")) {
+      $("workspace-original-text").textContent = item.event.text;
+      const context = $("workspace-original-context"); context.replaceChildren();
+      const rows = [...sentences.values()].sort((a, b) => a.event.source_id - b.event.source_id);
+      const index = rows.indexOf(item);
+      for (const neighbor of index < 0 ? [] : rows.slice(Math.max(0, index - 2), index + 3)) {
+        const line = document.createElement("p");
+        line.textContent = `原句 ${neighbor.event.source_id}${neighbor === item ? "（当前）" : ""}：${neighbor.event.revised ?? neighbor.event.text}`;
+        context.append(line);
+      }
+    }
     const draft = correctionDraft(item);
     $("sentence-correction").value = draft.value;
     if (draft.dirty) $("sentence-correction-status").textContent = "草稿尚未保存" + (draft.revision !== (item.event.revision || 0) ? "；原句已更新，请核对后保存。" : "。");
@@ -123,6 +150,7 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
     player.hidden = false;
   }
   function add(event) {
+    if (meetingId && event.meeting_id && event.meeting_id !== meetingId) return;
     if (currentPreview && (!event.preview_id || event.preview_id === currentPreview.event.preview_id)) {
       currentPreview.line.remove();
       currentPreview = null;
@@ -204,6 +232,7 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
     return true;
   }
   function preview(event) {
+    if (meetingId && event.meeting_id && event.meeting_id !== meetingId) return;
     if (!currentPreview || currentPreview.event.preview_id !== event.preview_id) {
       currentPreview?.line.remove();
       const line = document.createElement("article");
@@ -322,8 +351,9 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
     const response = await fetch("/api/transcript");
     if (!response.ok) throw Error(await response.text());
     const state = await response.json();
+    setMeeting(state.meeting_id);
     box.replaceChildren(...[...sentences.values()].map(item => item.line));
-    for (const sentence of state.sentences) {
+    for (const sentence of state.sentences.filter(row => !state.meeting_id || row.meeting_id === state.meeting_id)) {
       add(sentence);
       for (const decision of sentence.decisions || []) decisionRestored?.(decision);
     }
@@ -337,7 +367,7 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
     player.hidden = true;
     following = true;
     stopAt = null;
-    $("playback-status").textContent = "正在跟随所选软件的当前发言 · 点击原句查看对应分析";
+    $("playback-status").textContent = "正在跟随当前声音来源 · 点击原句查看对应分析";
   }
   function comparison(report) {
     comparisons.set(key(report), report);
@@ -348,8 +378,9 @@ export function createFulltextView(box, transcriptView, decisionRestored) {
     if (!item) return;
     following = false;
     inspect(item);
-    item.line.scrollIntoView({block: "center", behavior: "smooth"});
+    const bounds = box.getBoundingClientRect(), target = item.line.getBoundingClientRect();
+    box.scrollTop += target.top - bounds.top - (box.clientHeight - target.height) / 2;
     recheckBox.open = true;
   }
-  return {add, update, restore, media, live, revise, comparison, locateSource, preview};
+  return {add, update, restore, media, live, revise, comparison, locateSource, preview, setMeeting, owns};
 }
