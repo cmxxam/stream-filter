@@ -53,3 +53,8 @@ macOS页面通过`window.webkit.messageHandlers.meetingWindow.postMessage`控制
 使用项目开发环境执行 `python scripts/macos/build_app.py`。需要 macOS Command Line Tools、项目依赖、PyInstaller和本地Laya模型。默认保留Laya与必要辅助文件；仅显式使用--bundle-models时包含额外识别权重。构建只使用已有模型，不下载模型或读取密钥。
 
 输出位于 `build/macos/desktop/Stream Filter.app`。运行环境、页面与模型均放入应用资源目录；构建产物不提交到源码仓库。
+
+
+## 手机连接提示
+
+当前Mac桌面包仍仅监听本机回环/动态端口；本次连接引导不为该包开放LAN。连接卡片显示Mac平台说明；旧入口未报告绑定信息时标为“访问模式未确认”，不把本机请求或网卡地址当成已开启LAN的证明。原邀请/status/addresses合同保持兼容。不要使用Windows源码启动命令替代Mac桌面启动流程。真实Mac回归与原生LAN支持仍需单独确认。

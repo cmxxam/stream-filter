@@ -78,7 +78,7 @@ from stream_filter.server.meetings import MeetingError, MeetingStore
 from stream_filter.server.mobile import create_mobile_router
 from stream_filter.server.mobile_history import create_mobile_history_router
 from stream_filter.server.model_store import ModelStore
-from stream_filter.server.pairing import PairingManager, create_pairing_router
+from stream_filter.server.pairing import PairingConnection, PairingManager, create_pairing_router
 from stream_filter.server.quality import (
     CandidateReviewError,
     QualityReviewer,
@@ -418,6 +418,7 @@ def create_app(
     *,
     enable_summary: bool = True,
     model_store: ModelStore | None = None,
+    pairing_connection: PairingConnection | None = None,
 ) -> FastAPI:
     config = config or load_config()
     if os.environ.get("STREAM_FILTER_API_TIMEOUT"):
@@ -1274,7 +1275,7 @@ def create_app(
     app.state.auto_rechecks = auto_rechecks
     app.state.quality = quality
     app.add_middleware(PairingMiddleware, manager=pairing)
-    app.include_router(create_pairing_router(pairing, STATIC_DIR))
+    app.include_router(create_pairing_router(pairing, STATIC_DIR, pairing_connection))
     app.include_router(create_event_router(pipeline.bus, pairing))
 
     async def forward_results(results):

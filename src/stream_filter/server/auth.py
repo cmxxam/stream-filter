@@ -12,6 +12,7 @@ LOCAL_PATHS = {
     "/api/pairing/token",
     "/api/pairing/revoke",
     "/api/pairing/addresses",
+    "/api/pairing/connection",
     "/api/file",
     "/api/audio/stop",
     "/api/audio/sources",

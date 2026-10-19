@@ -60,5 +60,8 @@ export function createHelpView() {
   $("help-home").onclick = () => load();
   $("help-components").onclick = () => load("components");
   $("help-changes").onclick = () => load("changes");
-  return {open: () => { if (!loaded) return load(); }};
+  return {open: async (query = "") => {
+    if (!loaded) await load();
+    if (query) { $("help-search").value = query; search(); }
+  }};
 }

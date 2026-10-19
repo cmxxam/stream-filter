@@ -561,3 +561,14 @@ decision = router.decide("周五之前把报告发给我。", {"项目进度": "
 原句判断按当前修订版本选择；引用优先source_ids/evidence.source_id，旧source_seqs必须唯一映射到对应决策来源，归属不明不猜测。校对不自动重写已有小结/总结，过期内容标记待核对。缺少结构/译文时如实显示，不调用在线生成。
 
 手机归档保存若仍复用当前运行的修订队列，会等待该队列完成并再次保存受影响原句，确保确认后可读到已落盘判断；仅新增手机回调采用此收尾，旧桌面接口保持原行为。手机导出复用原Markdown渲染前按当前修订筛选判断，并添加校订/ASR原稿/旧小结总结的版本说明；旧导出接口不变。
+
+
+## 手机连接状态与开启引导
+
+新增仅本机`GET /api/pairing/connection`，远程未配对或已配对均返回403。返回`mode`（loopback/lan/unknown）、`host`（未知为null）、当前`port`、`server_platform`、`entry`、`candidates:[{interface,address,url}]`、`guarded`与`can_generate`，响应no-store。不含目录、会议正文、命令行完整参数或凭据。
+
+实际绑定信息由启动入口显式传给create_app；Windows入口使用与uvicorn相同host/port，且显式启用邀请限制。该入口仅本机或无适用网卡时生成邀请返回409；地址不在该监听覆盖的候选列表或端口不符返回422。候选仅已连接的IPv4局域网网卡，排除回环及169.254链路本地；带网卡原名称，不保证虚拟网卡或手机侧可达。局域网状态不能视为配对成功。
+
+旧入口未传信息时mode=unknown，旧`/api/pairing/status`、`/api/pairing/addresses`、邀请请求/响应及默认Mac行为保持不变；未知模式不从HTTP Host、客户端地址或网卡数量猜测。原Host/Origin、配对/本机限制保持。Windows新增限制只由该入口显式启用，不默认为所有平台启用。
+
+桌面连接卡片按状态限制无效邀请，刷新和生成前重读；教程读取既有`/api/help/guide`的手机章节，不新增启动、重启或防火墙控制接口。标准教程与实际端口结合显示，重启必须先结束保存会议并重新配对。Mac桌面包仍仅本机。

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>声页 · 实时阅读工作区</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=pairing-connection-1">
 <link id="theme-link" rel="stylesheet" href="/static/themes/default.css">
 <script>
 try {
@@ -187,12 +187,24 @@ try {
       </section>
       <details class="card" id="pairing-panel" hidden>
         <summary>连接手机副屏</summary>
+        <p id="pairing-mode" role="status">正在确认访问模式…</p>
+        <p id="pairing-mode-detail">请等待连接状态读取完成。</p>
+        <p id="pairing-port"></p>
+        <p id="pairing-platform-note"></p>
+        <button type="button" id="pairing-refresh">刷新连接状态</button>
+        <details id="pairing-help">
+          <summary>开启与连接教程</summary>
+          <div id="pairing-help-content">展开后读取手机连接教程。</div>
+          <button type="button" id="pairing-help-full">在使用教程中查看手机连接</button>
+        </details>
+        <p>请选择与手机同网络的电脑地址。普通路由器网关、手机自身地址和127.0.0.1不适用；多个网卡时不要直接选第一项。</p>
+        <div id="pairing-choices" aria-label="电脑候选地址"></div>
         <form id="pairing-form">
           <label for="pairing-address">电脑的局域网地址</label>
-          <input type="url" id="pairing-address" list="pairing-addresses" placeholder="http://192.168.1.20:8300" required>
+          <input type="url" id="pairing-address" list="pairing-addresses" placeholder="等待连接状态" required>
           <datalist id="pairing-addresses"></datalist>
           <label><input type="checkbox" id="pairing-mobile">手机专用页面</label>
-          <button type="submit">生成配对二维码</button>
+          <button type="submit" id="pairing-generate" disabled>生成配对二维码</button>
         </form>
         <div id="pairing-qr"></div>
         <a id="pairing-link" hidden referrerpolicy="no-referrer">打开配对链接</a>
@@ -358,6 +370,6 @@ try {
 <div id="tutorial-root"></div>
 <div id="theme-fx-root" aria-hidden="true"></div>
 <script src="/static/vendor/marked.js"></script>
-<script type="module" src="/static/app.js?v=mobile-controls-3"></script>
+<script type="module" src="/static/app.js?v=pairing-connection-1"></script>
 </body>
 </html>

@@ -3,7 +3,9 @@ import ipaddress
 import math
 import secrets
 import socket
+import sys
 import time
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -123,10 +125,75 @@ class PairingRedemption(BaseModel):
     token: str = Field(min_length=1, max_length=128)
 
 
-def create_pairing_router(manager: PairingManager, static_dir) -> APIRouter:
+@dataclass(frozen=True)
+class PairingConnection:
+    host: str
+    port: int
+    platform: str
+    entry: str
+    guard_invitations: bool = False
+
+
+def connection_addresses(host: str | None, port: int, scheme: str) -> list[dict]:
+    result = []
+    stats = psutil.net_if_stats()
+    for interface, entries in psutil.net_if_addrs().items():
+        if interface in stats and not stats[interface].isup:
+            continue
+        for entry in entries:
+            if entry.family != socket.AF_INET:
+                continue
+            address = ipaddress.ip_address(entry.address)
+            if address.is_loopback or address.is_link_local:
+                continue
+            if not any(address in network for network in LAN_NETWORKS):
+                continue
+            if host is not None and host not in {"0.0.0.0", str(address)}:
+                continue
+            result.append(
+                {
+                    "interface": interface,
+                    "address": str(address),
+                    "url": f"{scheme}://{address}:{port}",
+                }
+            )
+    return result
+
+
+def pairing_connection_info(binding: PairingConnection | None, port: int, scheme: str) -> dict:
+    mode = "unknown"
+    if binding is not None:
+        address = ipaddress.ip_address(binding.host)
+        mode = "loopback" if address.is_loopback else "lan"
+    candidates = connection_addresses(binding.host if binding else None, port, scheme)
+    guarded = bool(binding and binding.guard_invitations)
+    return {
+        "mode": mode,
+        "host": binding.host if binding else None,
+        "port": port,
+        "server_platform": binding.platform
+        if binding
+        else {"win32": "windows", "darwin": "macos"}.get(sys.platform, "other"),
+        "entry": binding.entry if binding else "unreported",
+        "candidates": candidates,
+        "guarded": guarded,
+        "can_generate": bool(candidates) and (mode == "lan" or not guarded),
+    }
+
+
+def create_pairing_router(
+    manager: PairingManager, static_dir, connection: PairingConnection | None = None
+) -> APIRouter:
     from stream_filter.server.auth import is_local_connection
 
     router = APIRouter()
+
+    @router.get("/api/pairing/connection")
+    async def connection_status(request: Request):
+        return JSONResponse(
+            pairing_connection_info(connection, request.scope["server"][1], request.url.scheme),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.get("/pair")
     async def pair_page():
@@ -151,6 +218,16 @@ def create_pairing_router(manager: PairingManager, static_dir) -> APIRouter:
 
     @router.post("/api/pairing/token")
     async def issue_token(body: PairingInvitation, request: Request):
+        if connection and connection.guard_invitations:
+            info = pairing_connection_info(
+                connection, request.scope["server"][1], request.url.scheme
+            )
+            if not info["can_generate"]:
+                raise HTTPException(
+                    409, "当前服务仅本机访问或没有可用电脑地址，请先查看开启与连接教程"
+                )
+            if body.base_url.rstrip("/") not in {item["url"] for item in info["candidates"]}:
+                raise HTTPException(422, "请选择当前服务列出的电脑局域网地址及端口")
         try:
             url = urlsplit(validate_pairing_url(body.base_url))
             if not (

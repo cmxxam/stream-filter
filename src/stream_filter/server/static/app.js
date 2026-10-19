@@ -5,7 +5,8 @@ import { createTranscriptView } from "./transcript-view.js";
 import { createFulltextView } from "./fulltext-view.js";
 import { createLiveAudio } from "./live-audio.js?v=mobile-controls-3";
 import { renderVerbatim } from "./verbatim-view.js";
-import { createHelpView } from "./help-view.js";
+import { createHelpView } from "./help-view.js?v=pairing-connection-1";
+import { createPairingConnection } from "./pairing-connection.js?v=pairing-connection-1";
 import { createMeetingMap } from "./meeting-map.js";
 import { createMeetingTerms } from "./meeting-terms.js";
 import { createMeetingQuality } from "./meeting-quality.js";
@@ -23,6 +24,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
 (function () {
   const $ = (id) => document.getElementById(id);
   const helpView = createHelpView();
+  const pairingConnection = createPairingConnection({openHelp: () => navigate("help", "手机")});
   createOnlineServices();
   initThemeLink();
   initThemeFx();
@@ -41,14 +43,14 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
   const serviceSettings = document.querySelector(".service-settings");
   serviceSettings.append($("api-key-input").parentElement, $("api-key-status"),
     $("quality-toggle").parentElement, $("quality-status"), $("quality-report"), $("context-suggestion"));
-  function navigate(page) {
+  function navigate(page, helpQuery = "") {
     document.body.dataset.page = page;
     $("library-page").hidden = !["library", "meeting"].includes(page);
     $("settings-page").hidden = page !== "settings";
     $("help-page").hidden = page !== "help";
     $("structure-page").hidden = page !== "structure";
     $("content-page").hidden = page !== "content";
-    if (page === "help") helpView.open();
+    if (page === "help") helpView.open(helpQuery);
     document.querySelectorAll(".workspace-nav [data-page]").forEach(button => {
       button.setAttribute("aria-pressed", String(button.dataset.page === page || (page === "meeting" && button.dataset.page === "library")));
     });
@@ -1492,20 +1494,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     $("btn-file").hidden = !state.local;
     $("file-path").hidden = !state.local;
     $("btn-mic").hidden = !state.local;
-    if (state.local) {
-      const response = await fetch("/api/pairing/addresses");
-      if (!response.ok) throw new Error("无法读取电脑的局域网地址");
-      const result = await response.json();
-      for (const address of result.addresses) {
-        const option = document.createElement("option");
-        option.value = address;
-        $("pairing-addresses").appendChild(option);
-      }
-      if (result.addresses.length === 1) $("pairing-address").value = result.addresses[0];
-      if (result.addresses.length === 0) {
-        $("pairing-status").textContent = "未检测到局域网地址，请检查电脑网络连接。";
-      }
-    }
+    if (state.local) await pairingConnection.refresh();
   });
 
   fetch("/api/state").then((response) => {
@@ -1523,41 +1512,6 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     if (!state.summary_ready) {
       summary.textContent = "在线总结未启用。会议保存后可查看本地要点摘录；在线总结可在服务设置中开启。";
     }
-  });
-
-  let pairingTimer = null;
-  function clearInvitation() {
-    $("pairing-qr").replaceChildren();
-    $("pairing-link").hidden = true;
-    $("pairing-link").removeAttribute("href");
-    clearTimeout(pairingTimer);
-  }
-  $("pairing-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    clearInvitation();
-    const response = await fetch("/api/pairing/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url: $("pairing-address").value.trim(), ...($("pairing-mobile").checked ? {target: "mobile"} : {}) }),
-    });
-    const result = await response.json();
-    if (!response.ok) { $("pairing-status").textContent = result.detail; return; }
-    $("pairing-qr").innerHTML = result.qr_svg;
-    $("pairing-link").href = result.url;
-    $("pairing-link").hidden = false;
-    $("pairing-status").textContent = "链接只能使用一次，五分钟内有效。";
-    pairingTimer = setTimeout(() => {
-      clearInvitation();
-      $("pairing-status").textContent = "配对链接已过期，请重新生成。";
-    }, result.expires_in * 1000);
-  });
-  $("pairing-revoke").addEventListener("click", async () => {
-    const response = await fetch("/api/pairing/revoke", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-    });
-    if (!response.ok) throw new Error("撤销配对失败");
-    clearInvitation();
-    $("pairing-status").textContent = "全部手机配对已撤销。";
   });
 
   // ---------- 控制 ----------

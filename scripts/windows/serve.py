@@ -9,6 +9,7 @@ import uvicorn
 from stream_filter.config import REPO_ROOT, load_config, load_user_env
 from stream_filter.platforms.windows.models import create_model_store
 from stream_filter.server.app import create_app
+from stream_filter.server.pairing import PairingConnection
 
 
 def main():
@@ -41,9 +42,16 @@ def main():
     print(f"DATA_ROOT={data}", flush=True)
     print(f"MODELS_ROOT={config['models_directory']}", flush=True)
     model_store = create_model_store(Path(config["models_directory"]))
+    host = "0.0.0.0" if args.lan else "127.0.0.1"
     uvicorn.run(
-        create_app(config, model_store=model_store),
-        host="0.0.0.0" if args.lan else "127.0.0.1",
+        create_app(
+            config,
+            model_store=model_store,
+            pairing_connection=PairingConnection(
+                host, args.port, "windows", "windows-source", guard_invitations=True
+            ),
+        ),
+        host=host,
         port=args.port,
         proxy_headers=False,
     )
