@@ -1275,9 +1275,6 @@ def create_app(
     app.add_middleware(PairingMiddleware, manager=pairing)
     app.include_router(create_pairing_router(pairing, STATIC_DIR))
     app.include_router(create_event_router(pipeline.bus, pairing))
-    app.include_router(
-        create_mobile_router(pipeline, live, meetings, lambda: active_meeting, STATIC_DIR)
-    )
 
     async def forward_results(results):
         async for front in results:
@@ -2205,10 +2202,14 @@ def create_app(
             body.rolling_summary_s,
         )
         apply_response_policy(policy, config, live, quality, pipeline)
+        _mobile_changed()
         return policy
 
     @app.post("/api/audio/live", status_code=202)
     async def start_live(body: LiveStart):
+        return await _start_live(body)
+
+    async def _start_live(body: LiveStart, expected=None):
         nonlocal active_meeting
         validate_audio_source(body.source)
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
@@ -2243,6 +2244,12 @@ def create_app(
             capture_options = {"device_index": output["index"], "device_name": name}
         if file_tasks or audio_lock.locked():
             raise HTTPException(status_code=409, detail="已有音频正在处理，请先停止")
+        if expected is not None:
+            if live.selection and name != live.selection[1]:
+                raise HTTPException(409, "原声音来源已变化，请在电脑核对")
+            _mobile_target(expected)
+            if not active_meeting.get("paused"):
+                raise HTTPException(409, "会议已不处于暂停状态")
         resuming = (
             active_meeting is not None
             and active_meeting.get("kind") == "live"
@@ -2282,6 +2289,7 @@ def create_app(
             else:
                 active_meeting["paused"] = True
             raise
+        _mobile_changed()
         return live.status
 
     @app.post("/api/audio/pause", status_code=202)
@@ -2292,6 +2300,7 @@ def create_app(
             raise HTTPException(status_code=409, detail="当前录制没有关联的会议记录")
         active_meeting["paused"] = True
         await live.stop()
+        _mobile_changed()
         return {
             "paused": True,
             "meeting": active_meeting["id"],
@@ -2398,6 +2407,7 @@ def create_app(
         pipeline.context_changed()
         state = pipeline.state()
         state["note"] = note
+        _mobile_changed()
         return state
 
     @app.post("/api/context/reanalyze")
@@ -3205,6 +3215,7 @@ def create_app(
         pipeline.context_changed()
         pipeline.bus.publish({"type": "topics", "topics": pipeline.tracker.topics})
         pipeline.bus.publish({"type": "topic_switch", "to": pipeline.tracker.current})
+        _mobile_changed()
         return pipeline.state()
 
     @app.get("/api/sessions/{session_id}/segments")
@@ -3221,6 +3232,7 @@ def create_app(
     async def set_strength(body: dict):
         event = pipeline.set_strength(int(body["strength"]))
         pipeline.bus.publish(event)
+        _mobile_changed()
         return {"strength": event["strength"]}
 
     @app.post("/api/topics")
@@ -3228,6 +3240,178 @@ def create_app(
         event = pipeline.add_topic(body["name"], body.get("description", ""))
         pipeline.bus.publish(event)
         return {"topics": event["topics"]}
+
+    mobile_operation_lock = asyncio.Lock()
+
+    def _mobile_changed():
+        pipeline.bus.publish({"type": "mobile_settings_changed"})
+
+    def _mobile_target(body):
+        if (
+            body.session_id != pipeline.session.session_id
+            or active_meeting is None
+            or active_meeting.get("kind") != "live"
+            or active_meeting["id"] != body.meeting_id
+        ):
+            raise HTTPException(409, "当前会议已变化，请重新读取")
+        meetings.get(body.meeting_id, None)
+        if file_tasks:
+            raise HTTPException(409, "电脑正在处理其他音频任务")
+
+    def _mobile_capabilities():
+        active = active_meeting is not None and active_meeting.get("kind") == "live"
+        busy = bool(
+            audio_lock.locked()
+            or file_tasks
+            or (live.task is not None and not live.task.done())
+            or pipeline.backlog_state().get("pending")
+            or pipeline.backlog_state().get("processing")
+            or mobile_operation_lock.locked()
+        )
+        paused = bool(active and active_meeting.get("paused"))
+        readable = active
+        if active:
+            try:
+                meetings.get(active_meeting["id"], None)
+            except MeetingError:
+                readable = False
+        ready = bool(readable and paused and not busy)
+        listening = live.status["state"] == "listening"
+        return {
+            "read": True,
+            "local_reading_preferences": True,
+            "control": bool(readable),
+            "pause": bool(readable and listening and not paused),
+            "resume": bool(ready and live.selection),
+            "stop": bool(readable and (ready or (listening and not paused))),
+            "settings": bool(readable and (ready or (listening and not paused))),
+            "restricted_settings": ready,
+            "revise": bool(readable),
+            "reason": ""
+            if ready or (readable and listening and not paused)
+            else "正在处理，请等待"
+            if active and busy
+            else "请先在电脑开始会议"
+            if not active
+            else "请在电脑检查会议状态或访问限制",
+        }
+
+    def _mobile_settings():
+        context = effective_recognition_context(config["asr"])
+        return {
+            "session_id": pipeline.session.session_id,
+            "meeting_id": active_meeting["id"] if active_meeting else None,
+            "run_id": live.status.get("run_id"),
+            "strength": pipeline.state()["strength"],
+            "profile": pipeline.state()["profile"],
+            "focus": context["focus"],
+            "terminology": config["asr"].get("init_prompt", ""),
+            "response": config.get("response_policy")
+            or response_policy(
+                "custom",
+                config["asr"].get("live_max_utterance_s", 30),
+                config["asr"].get("live_backend", "whisper"),
+                config.get("rolling_summary_s"),
+            ),
+            "capabilities": _mobile_capabilities(),
+        }
+
+    async def _mobile_operations(action, body, source_id):
+        if action == "read":
+            result = _mobile_settings()
+            if active_meeting and not result["capabilities"]["control"]:
+                result["focus"] = ""
+                result["terminology"] = ""
+            return result
+        if mobile_operation_lock.locked():
+            raise HTTPException(409, "正在处理上一项操作，请重新读取状态")
+        async with mobile_operation_lock:
+            _mobile_target(body)
+            # The lock protects duplicate phone commands; compute state without counting ourselves.
+            paused_ready = bool(
+                active_meeting.get("paused")
+                and not audio_lock.locked()
+                and not file_tasks
+                and (live.task is None or live.task.done())
+                and not pipeline.backlog_state().get("pending")
+                and not pipeline.backlog_state().get("processing")
+            )
+            listening = live.status["state"] == "listening" and not active_meeting.get("paused")
+            if action == "control":
+                if body.run_id != live.status.get("run_id"):
+                    raise HTTPException(409, "采集段已变化，请重新读取状态")
+                if body.action == "pause" and listening:
+                    await pause_live()
+                elif body.action == "resume" and paused_ready and live.selection:
+                    pid, _, source = live.selection
+                    request = LiveStart(
+                        pid=pid,
+                        source=source,
+                        device_index=live.capture_options.get("device_index")
+                        if source == "system"
+                        else None,
+                    )
+                    await _start_live(request, expected=body)
+                elif body.action == "stop" and (paused_ready or listening):
+                    await stop_audio()
+                else:
+                    raise HTTPException(409, "当前状态不允许此操作，请重新读取")
+            elif action == "settings":
+                if not (listening or paused_ready):
+                    raise HTTPException(409, "请等待当前音频处理完成")
+                if body.group in {"profile", "response"} and not paused_ready:
+                    raise HTTPException(409, "请先暂停并等待尾句处理完成")
+                value = body.value
+                try:
+                    if body.group == "strength":
+                        if (
+                            set(value) != {"strength"}
+                            or type(value["strength"]) is not int
+                            or not 0 <= value["strength"] <= 100
+                        ):
+                            raise ValueError("过滤强度须为0至100整数")
+                        await set_strength(value)
+                    elif body.group == "context":
+                        if set(value) - {"focus", "terminology"}:
+                            raise ValueError("只接受背景与术语")
+                        await session_context(SessionContext(**value))
+                    elif body.group == "profile":
+                        if set(value) != {"profile"}:
+                            raise ValueError("只接受阅读场景")
+                        await profile(value)
+                    else:
+                        if set(value) - {"preset", "max_wait_s", "rolling_summary_s"}:
+                            raise ValueError("响应参数无效")
+                        await set_response_policy(ResponsePreference(**value))
+                except ValueError as error:
+                    raise HTTPException(422, str(error)) from error
+            else:
+                row = next(
+                    (
+                        r
+                        for r in pipeline.transcript()
+                        if r["source_id"] == source_id and r.get("meeting_id") == body.meeting_id
+                    ),
+                    None,
+                )
+                if row is None:
+                    raise HTTPException(409, "原句不属于当前会议，请重新选择")
+                return await revise_live_transcript(
+                    source_id,
+                    LiveRevision(
+                        session_id=body.session_id,
+                        text=body.text,
+                        expected_revision=body.expected_revision,
+                    ),
+                )
+        _mobile_changed()
+        return _mobile_settings()
+
+    app.include_router(
+        create_mobile_router(
+            pipeline, live, meetings, lambda: active_meeting, STATIC_DIR, _mobile_operations
+        )
+    )
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

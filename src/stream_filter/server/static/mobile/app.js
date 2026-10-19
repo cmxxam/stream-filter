@@ -1,10 +1,12 @@
-import {CompanionState, decisionFor} from "./state.js";
+import {createControls} from "./controls.js?v=mobile-controls-3";
+import {CompanionState, decisionFor} from "./state.js?v=mobile-controls-3";
 
 const $ = id => document.getElementById(id);
 const state = new CompanionState();
 let stream, loading = false, buffered = [], refreshAgain = false, leaving = false;
 let following = true, selected = null, renderedMeeting = null;
 const nodes = new Map();
+const controls = createControls({state,refresh,requirePairing});
 const states = {idle:"等待电脑开始录制",starting:"正在准备识别模型",listening:"正在录制",reconnecting:"电脑正在恢复声音连接",switching:"正在切换声音来源",stopping:"正在处理末尾发言",stopped:"录制已停止",error:"录制异常"};
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -25,6 +27,7 @@ function describe(decision) {
 function showError(message) { $("error").hidden = !message; $("error").textContent = message || ""; $("retry").hidden = !message; }
 function followButton() { $("follow").textContent = following ? "停止跟随" : "返回最新"; $("follow").setAttribute("aria-pressed", String(following)); }
 function renderStatus() {
+  controls.render();
   const meeting = state.meeting;
   $("meeting-title").textContent = meeting?.name || (meeting?.readable === false ? "会议暂不可读" : "等待会议");
   if (meeting?.readable === false) {
@@ -32,7 +35,7 @@ function renderStatus() {
   } else if (!meeting) {
     $("meeting-state").textContent = "等待电脑开始会议，手机将自动显示本场内容。";
   } else {
-    const label = meeting.paused ? "会议已暂停" : meeting.ended_at && !meeting.in_progress ? "最近结束的会议" : states[state.live.state] || "会议状态待更新";
+    const label = meeting.paused && state.capabilities?.restricted_settings ? "会议已暂停" : meeting.ended_at && !meeting.in_progress ? "最近结束的会议" : states[state.live.state] || "会议状态待更新";
     const timing = duration(meeting.in_progress ? state.live.seconds : state.live.duration_s);
     $("meeting-state").textContent = [label, meeting.topic, timing ? `${meeting.in_progress ? "本段采集" : "已归档音频"} ${timing}` : ""].filter(Boolean).join(" · ");
   }
@@ -46,6 +49,7 @@ function renderStatus() {
 }
 function renderInspector() {
   const row = state.rows.get(selected);
+  controls.inspect(row);
   $("inspector").hidden = !row;
   if (!row) return;
   const decision = decisionFor(row);
@@ -129,7 +133,7 @@ async function refresh() {
     if (!response.ok) throw new Error("无法读取会议，请重试或检查电脑服务。");
     const snapshot=await response.json();
     if (leaving) return;
-    state.load(snapshot); showError(""); render();
+    state.load(snapshot); showError(""); render(); controls.refresh();
     const pending=buffered; buffered=[];
     for (const event of pending) if (state.apply(event)==="snapshot") refreshAgain=true;
     render();

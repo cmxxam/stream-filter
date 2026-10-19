@@ -32,6 +32,8 @@ macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前
 
 ## 写入范围
 
+手机阶段二经用户批准的接入包括限定当前会议的mobile控制/设置/校对路由，app.py复用原业务回调及原来源续录，桌面app.js/live-audio.js/recognition-context.js接收设置通知并保留未提交输入。旧LOCAL_PATHS、Mac入口、默认配置与旧返回语义保持。共享变化同时影响两平台，Windows/手机实测与Mac实机回归分别记录；不把新增合同当作Mac或ASR/M1验收完成。
+
 A 修改 `pipeline.py`、`server/app.py`、`server/auth.py`、`asr/engine.py`、配置、依赖声明与 `docs/api.md`。A 维护桌面 `index.html`、`app.js`、`fulltext-view.js` 和公共样式。
 
 B 修改 `platforms/windows/audio.py` 及 Windows 测试；手机新增页面与资源放 `server/static/mobile/`，独立维护手机测试。已有公共页面、配对组件与公共样式的修改先提供需求，由 A 统一接入，双方不同时修改同一文件。

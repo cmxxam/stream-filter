@@ -1,5 +1,20 @@
 # 接口协议
 
+## 手机当前会议操作
+
+阶段二新增以下已配对接口，沿用主机/Origin/JSON校验。旧本机路径的权限及默认返回保持；不允许手机新建采集或选择音源。`/api/audio/pause`原实现未列入LOCAL_PATHS，不将此事实视为新的受限手机合同。
+
+| 接口 | 合同 |
+|---|---|
+| GET /api/mobile/settings | 只读，返回session_id、当前活动meeting_id、run_id、strength、profile、focus、terminology、response及capabilities；无活动会议不提供操作能力 |
+| POST /api/mobile/control | `{session_id,meeting_id,run_id,action}`；action仅pause/resume/stop，额外字段拒绝。只操作当前live，resume沿用服务保存的原来源；成功返回最新设置/能力，不表示最终保存完成 |
+| POST /api/mobile/settings | `{session_id,meeting_id,group,value}`；group为strength/context/profile/response；每次只应用一组，返回实际值。strength为0–100整数；context仅focus/terminology；profile仅profile；response仅preset/max_wait_s/rolling_summary_s，范围沿用既有合同 |
+| PUT /api/mobile/transcript/{source_id} | `{session_id,meeting_id,text,expected_revision}`；仅当前活动会议在本进程中的稳定原句。原始text保留，修订写revised；返回修订版本与排队状态，判断随后由decision发布 |
+
+capabilities包含read、local_reading_preferences、control、pause、resume、stop、settings、restricted_settings、revise、reason。它们描述当前状态，提交时仍重新校验；不能只凭paused标志判断尾句/保存已完成。受限参数需已暂停、采集任务和音频锁/分析均空闲。校对仍遵守访问锁、session与revision；服务重启后历史记录不视为可恢复采集。
+
+手机控制、设置或校对遇到错误使用既有HTTP/detail：未配对401，访问拒绝403，会议/采集段/状态/原句版本变化409，参数422。网络恢复不重发写操作。`mobile_settings_changed`为轻量通知，客户端重读设置与快照，桌面保留未提交草稿；已有strength/context_version等事件保留。完成状态以快照、meeting_saved和实际归档为准。
+
 原文版本检查、译文、人工总结和结构图编辑的字段、冲突及导出规则见[内容编辑接口](content-editing-api.md)。
 
 ## 实时响应与服务选择

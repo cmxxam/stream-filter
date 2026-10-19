@@ -1,4 +1,4 @@
-import { applyRecognitionContext } from "./recognition-context.js";
+import { applyRecognitionContext } from "./recognition-context.js?v=mobile-controls-3";
 
 export function selectedAudioRequest(value) {
   if (value === "microphone") return {source: "microphone"};
@@ -180,7 +180,21 @@ export function createLiveAudio() {
       describeResponse();
     }
     await refresh();
-    update(await request("/api/audio/live"));
+    await syncSettings(await request("/api/mobile/settings"));
   }
-  return {update, restore};
+  async function syncSettings(settings) {
+    if (!responseDirty && settings.response) {
+      $("response-preset").value = settings.response.preset;
+      $("response-budget").value = settings.response.max_wait_s;
+      $("rolling-summary").value = String(settings.response.rolling_summary_s);
+      describeResponse();
+    }
+    pausedMeeting = settings.capabilities?.resume ? settings.meeting_id : null;
+    const status = await request("/api/audio/live");
+    if (pausedMeeting && !source.value) {
+      source.value = status.source === "system" ? `system:${status.device_index}` : status.source === "microphone" ? "microphone" : String(status.pid);
+    }
+    update(status);
+  }
+  return {update, restore, syncSettings};
 }

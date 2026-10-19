@@ -20,6 +20,7 @@ export class CompanionState {
     this.preview = snapshot.current_preview;
     this.minutes = snapshot.latest_minutes;
     this.saved = snapshot.saved;
+    this.capabilities = snapshot.capabilities || {};
     this.rows = new Map((snapshot.sentences || []).map(row => [row.source_id, row]));
     this.confirmedPreviews = new Set((snapshot.sentences || []).map(row => row.preview_id).filter(Boolean));
   }
@@ -29,14 +30,17 @@ export class CompanionState {
       if (position.stream !== this.cursor.stream) return "snapshot";
       if (position.seq <= this.cursor.seq) return null;
     }
+    if (event.type === "mobile_settings_changed") return "snapshot";
     if (event.type === "stream_gap") return "snapshot";
     if (position) this.cursor = position;
     if (event.type === "live_audio") {
       if (event.run_id && event.run_id !== this.live.run_id) {
-        this.rows.clear(); this.preview = null; this.meeting = null;
+        // A new capture run may still belong to this meeting (pause/resume).
+        // Freeze the existing view until an authoritative snapshot identifies it.
+        this.live = {...this.live, ...event};
         return "snapshot";
       }
-      const terminalChange = event.state !== this.live.state && ["stopped", "error"].includes(event.state);
+      const terminalChange = event.state !== this.live.state && ["listening", "stopped", "error"].includes(event.state);
       this.live = {...this.live, ...event};
       if (terminalChange) return "snapshot";
       return "status";
@@ -79,9 +83,11 @@ export class CompanionState {
         if (this.preview?.preview_id === event.preview_id && (event.revision || 0) < (this.preview.revision || 0)) return null;
         this.preview = event;
         return "render";
-      case "analysis_backlog":
+      case "analysis_backlog": {
+        const wasBusy = this.live.analysis_backlog?.pending || this.live.analysis_backlog?.processing;
         this.live.analysis_backlog = event;
-        return "status";
+        return wasBusy && !event.pending && !event.processing ? "snapshot" : "status";
+      }
       case "meeting_checkpoint":
         if (event.id !== meetingId) return null;
         this.saved = {sentences: event.sentences, at: event.saved_at, ended: false};

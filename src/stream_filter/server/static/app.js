@@ -3,13 +3,13 @@ import { textPrompt } from "./text-prompt.js";
 import { createSourceView } from "./summary-sources.js";
 import { createTranscriptView } from "./transcript-view.js";
 import { createFulltextView } from "./fulltext-view.js";
-import { createLiveAudio } from "./live-audio.js";
+import { createLiveAudio } from "./live-audio.js?v=mobile-controls-3";
 import { renderVerbatim } from "./verbatim-view.js";
 import { createHelpView } from "./help-view.js";
 import { createMeetingMap } from "./meeting-map.js";
 import { createMeetingTerms } from "./meeting-terms.js";
 import { createMeetingQuality } from "./meeting-quality.js";
-import { applyRecognitionContext } from "./recognition-context.js";
+import { applyRecognitionContext, syncRecognitionContext } from "./recognition-context.js?v=mobile-controls-3";
 import { createAudioRecheck } from "./audio-recheck.js";
 import { createRecheckQueue } from "./recheck-queue.js";
 import { createContentWorkspace, hasContentDrafts } from "./content-editor.js";
@@ -109,7 +109,13 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
     $("live-outline").scrollIntoView({block: "nearest"});
   };
   const liveAudio = createLiveAudio();
-  liveAudio.restore();
+  liveAudio.restore().then(async () => {
+    const response = await fetch("/api/mobile/settings", {cache:"no-store"});
+    if (!response.ok) return;
+    const settings = await response.json();
+    syncRecognitionContext(settings);
+    await liveAudio.syncSettings(settings);
+  }).catch(() => { $("context-status").textContent = "读取服务状态失败，请重新连接。"; });
   document.addEventListener("live-started", () => { document.body.classList.remove("has-file-audio"); fulltext.live(); });
   const decisionLog = $("decision-log");
   const displayedDecisionVersions = new Map();
@@ -442,6 +448,16 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
       case "transcript_revision":
         fulltext.revise(event);
         scheduleVerbatim();
+        break;
+      case "mobile_settings_changed":
+        fetch("/api/mobile/settings", {cache:"no-store"}).then(r => r.ok ? r.json() : null).then(settings => {
+          if (!settings) return;
+          syncRecognitionContext(settings);
+          $("strength").value = settings.strength;
+          $("strength-value").textContent = settings.strength;
+          $("reading-profile").value = settings.profile;
+          liveAudio.syncSettings(settings);
+        }).catch(() => { $("context-status").textContent = "同步未完成，请重新读取服务状态。"; });
         break;
       case "context_version":
         renderRules(event.context);

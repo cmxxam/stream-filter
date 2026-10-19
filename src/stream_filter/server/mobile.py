@@ -1,12 +1,14 @@
-"""Read-only companion routes; capture and storage remain in the existing service."""
+"""Companion routes; restricted writes reuse existing service operations."""
 
 import asyncio
 import copy
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from stream_filter.server.meetings import MeetingError
 
@@ -87,8 +89,50 @@ def current_action(row):
     return bool(latest.get("action_item"))
 
 
-def create_mobile_router(pipeline, live, meetings, get_active, static_dir):
+class MobileTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: str
+    meeting_id: str
+
+
+class MobileControl(MobileTarget):
+    run_id: str
+    action: Literal["pause", "resume", "stop"]
+
+
+class MobileSetting(MobileTarget):
+    group: Literal["strength", "context", "profile", "response"]
+    value: dict
+
+
+class MobileRevision(MobileTarget):
+    text: str = Field(min_length=1, max_length=4000)
+    expected_revision: int = Field(ge=0, strict=True)
+
+
+def create_mobile_router(pipeline, live, meetings, get_active, static_dir, operations=None):
     router = APIRouter()
+
+    async def operate(action, body=None, source_id=None):
+        if operations is None:
+            raise HTTPException(409, "当前服务未提供手机操作")
+        return await operations(action, body, source_id)
+
+    @router.get("/api/mobile/settings")
+    async def settings():
+        return JSONResponse(await operate("read"), headers={"Cache-Control": "no-store"})
+
+    @router.post("/api/mobile/control")
+    async def control(body: MobileControl):
+        return await operate("control", body)
+
+    @router.post("/api/mobile/settings")
+    async def apply_setting(body: MobileSetting):
+        return await operate("settings", body)
+
+    @router.put("/api/mobile/transcript/{source_id}")
+    async def revision(source_id: int, body: MobileRevision):
+        return await operate("revision", body, source_id)
 
     @router.get("/mobile")
     @router.get("/mobile/", include_in_schema=False)
@@ -196,6 +240,8 @@ def create_mobile_router(pipeline, live, meetings, get_active, static_dir):
             "sentences": len(sentences),
             "action_items": sum(current_action(row) for row in sentences),
         }
+        if operations is not None:
+            result["capabilities"] = (await operate("read"))["capabilities"]
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     return router
