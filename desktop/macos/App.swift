@@ -521,6 +521,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 const deadline = Date.now() + 30000;
                 while (!document.body.dataset.page && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
                 if (!document.body.dataset.page) throw Error('工作区脚本未加载：' + JSON.stringify(window.workspaceErrors));
+                await new Promise(resolve => setTimeout(resolve, 600));
+                document.querySelector('.tour-layer:not([hidden]) .tour-quiet')?.click();
                 document.querySelector('[data-page="help"]').click();
                 while (!document.querySelector('#help-article h1') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
                 if (!document.querySelector('#help-article h1')?.textContent.includes('声页使用帮助')) throw Error('用户教程未显示：' + JSON.stringify({status: document.querySelector('#help-status').textContent, marked: typeof window.marked, page: document.body.dataset.page, errors: window.workspaceErrors}));
@@ -528,7 +530,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 search.value = '结构图'; search.dispatchEvent(new Event('input'));
                 if (!document.querySelector('#help-status').textContent.includes('找到')) throw Error('教程搜索未生效');
                 document.querySelector('[data-page="structure"]').click();
-                if (document.querySelector('#structure-page').hidden || !document.querySelector('.map-toolbar')) throw Error('结构图页面未显示');
+                if (document.querySelector('#structure-page').hidden || !document.querySelector('.map-toolbar')) throw Error('结构图页面未显示：' + JSON.stringify({page: document.body.dataset.page, hidden: document.querySelector('#structure-page').hidden, toolbars: document.querySelectorAll('.map-toolbar').length, errors: window.workspaceErrors}));
                 if (!window.webkit.messageHandlers.exportStructure) throw Error('原生结构图导出未注册');
                 document.querySelector('[data-page="live"]').click();
                 if (!document.querySelector('#review-now') || !document.querySelector('#live-quality-status')) throw Error('实时语段复核控件缺失');
@@ -769,6 +771,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 if (!response.ok) throw Error(await response.text());
                 return response.json();
             };
+            const readyDeadline = Date.now() + 30000;
+            while (!document.body.dataset.page && Date.now() < readyDeadline) await new Promise(resolve => setTimeout(resolve, 100));
+            if (!document.body.dataset.page) throw Error('工作区未完成初始化');
+            await new Promise(resolve => setTimeout(resolve, 600));
+            document.querySelector('.tour-layer:not([hidden]) .tour-quiet')?.click();
+            for (const path of ['/api/quality', '/api/structure/settings', '/api/audio-recheck/queue']) await request(path, {enabled: false});
             const sources = await request('/api/audio/sources');
             if (pid > 0 && !sources.applications.some(app => app.pid === pid)) throw Error('音频来源不存在');
             document.querySelector('[data-page="library"]').click();
