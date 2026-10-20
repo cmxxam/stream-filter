@@ -12,7 +12,7 @@ Laya长正文按真实token预算无损切分，每批仍经过当前决策模�
 
 ## 0.3.1接入要求
 
-macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前先交付源码PR，B据此继续Windows和手机适配，A负责共享接口与后续集成；不追加另一台Mac验收条件。交接排除安装包、本地模型、密钥、私人录音及内部开发记录。
+macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。源码PR供Windows和手机继续适配，Mac应用通过对应Release提供。源码不包含模型权重；Mac应用仅包含启动必需Laya。密钥、私人录音、用户数据及内部开发记录不进入交付内容。
 
 - 识别新增hybrid及独立asr_hybrid_provider/asr_hybrid_mode；复核错误读取live_audio.verify_error，复核用量读取verify_billed_seconds。
 - 原句按(session_id,source_id)更新，recognition.asr_verify和asr_hybrid_compare表示同一句的云端对照，不新增口播句；人工revised优先。

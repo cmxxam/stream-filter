@@ -200,10 +200,10 @@ struct Capture {
             return
         }
         if args == ["--applications"] {
-            let applications = NSWorkspace.shared.runningApplications.filter {
+            let applications: [ApplicationInfo] = NSWorkspace.shared.runningApplications.filter {
                 $0.activationPolicy == .regular && $0.processIdentifier > 0 && !$0.isTerminated
                     && !($0.bundleIdentifier ?? "").isEmpty
-            }.map { application in
+            }.map { (application: NSRunningApplication) -> ApplicationInfo in
                 let name = application.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 return ApplicationInfo(pid: application.processIdentifier, name: name.isEmpty ? "未命名软件" : name,
                                        bundle_id: application.bundleIdentifier!)
