@@ -434,6 +434,7 @@ def create_app(
     model_store: ModelStore | None = None,
     pairing_connection: PairingConnection | None = None,
     wait_for_pause: bool = True,
+    meeting_map: MeetingMap | None = None,
 ) -> FastAPI:
     config = config or load_config()
     if os.environ.get("STREAM_FILTER_API_TIMEOUT"):
@@ -592,7 +593,7 @@ def create_app(
     rechecker = AudioRechecker(config["asr"], _enhanced_recheck_config)
     recheck_lock = asyncio.Lock()
     live_rechecks: dict[str, dict] = {}
-    meeting_map = MeetingMap(config)
+    meeting_map = meeting_map if meeting_map is not None else MeetingMap(config)
     completion_tasks: set[asyncio.Task] = set()
     structure_busy: set[str] = set()
     meetings_root = Path(config.get("meetings_directory", data_root("Meetings")))
