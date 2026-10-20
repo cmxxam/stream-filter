@@ -13,7 +13,7 @@ from stream_filter.asr.online import FunAsrStream, GroqTranscriber
 from stream_filter.asr.streaming import create_recognizer
 from stream_filter.config import data_root
 from stream_filter.llm.terminology import effective_recognition_context
-from stream_filter.platforms.base import CaptureInterrupted
+from stream_filter.platforms.base import CaptureError, CaptureInterrupted
 from stream_filter.platforms.factory import create_audio_source
 
 
@@ -90,6 +90,7 @@ class LiveAudioSession:
             capture_error=None,
             capture_stats={},
             processing_phase="capturing",
+            failure_phase=None,
             pause_requested=False,
             ready=False,
             **self.capture_options,
@@ -122,6 +123,7 @@ class LiveAudioSession:
             level=0,
             ready=False,
             capture_stopped=True,
+            failure_phase=self.status.get("failure_phase") or self.status.get("processing_phase"),
             processing_phase="error",
         )
         self.pipeline.bus.publish({"type": "mobile_settings_changed"})
@@ -480,13 +482,17 @@ class LiveAudioSession:
                 state="stopping",
                 level=0,
                 error=str(error),
-                capture_error=str(error),
+                capture_error=str(error) if isinstance(error, CaptureError) else None,
                 capture_stats=dict(getattr(self.source, "stats", {})),
                 capture_stopped=True,
-                processing_phase="recognizing",
+                failure_phase=self.status.get("processing_phase"),
+                processing_phase=self.status.get("processing_phase", "recognizing"),
             )
             journal.record(
-                "capture_error", error=str(error), capture_stats=getattr(self.source, "stats", {})
+                "processing_error",
+                error=str(error),
+                phase=self.status.get("processing_phase"),
+                capture_stats=getattr(self.source, "stats", {}),
             )
             raise
         finally:

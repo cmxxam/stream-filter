@@ -69,6 +69,10 @@ B消费新增事件时：原文以revision去重；判断以(session_id,seq,anal
 
 ## 集成交付要求
 
+0.3.1 build9保持Windows入口的wait_for_pause=false及WindowsMeetingMap注入。共享暂停响应增加state/ready/processing_phase；消费者须等待state=stopped且ready=true，收尾中结束或续录返回409。手机capabilities不会在保存失败后开放续录。Mac默认等待暂停保存完成的合同不变。具体字段及处理顺序见api.md“暂停续录”。
+
+活动源码与配置统一位于项目根，构建输出位于build/macos/desktop、分发包位于build/releases。release.yaml是包号和接口标识的唯一来源；用户模型及正式配置保持在用户数据目录，不从开发环境复制。Mac本轮验证不代表Windows设备采集或原生构建通过。
+
 | 工作 | 负责人 | 验收 |
 |---|---|---|
 | 实时工作区设计与桌面实现 | A | 来源选择、真实监听状态、全文与当前句同时阅读、明确分析等待、键盘与窄屏检查 |

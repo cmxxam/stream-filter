@@ -170,6 +170,8 @@ class CascadeRouter:
     def evaluate_prepared(self, state, questions, context):
         text = state["body"]
         session = self.engine.session
+        if getattr(session, "tok", None) is None:
+            return self.evaluate(state, questions)
         room = self._body_room(questions)
         body_tokens = len(session.tok.encode(serialize_state({"body": text})))
         if body_tokens <= room:

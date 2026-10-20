@@ -139,6 +139,7 @@ import { hasNativeCapability, postNativeMessage } from "./platforms/bridge.js";
   const partial = $("partial");
   const summary = $("summary");
   summary.addEventListener("source-locate", (event) => {
+    document.dispatchEvent(new CustomEvent("workspace-open", {detail: {tab: "transcript"}}));
     transcriptView.locate(event.detail.sessionId, event.detail.seq);
   });
   const conn = $("conn");
