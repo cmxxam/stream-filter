@@ -1,4 +1,5 @@
 import { applyRecognitionContext } from "./recognition-context.js?v=mobile-controls-3";
+import { describeLiveProgress } from "./live-progress.js?v=live-drain-1";
 
 export function selectedAudioRequest(value) {
   if (value === "microphone") return {source: "microphone"};
@@ -60,8 +61,8 @@ export function createLiveAudio() {
     return response.json();
   }
   function buttons() {
-    const resumable = pausedMeeting !== null && currentState === "stopped";
-    start.disabled = ["starting", "stopping", "switching"].includes(currentState) || !available || source.value === "";
+    const resumable = pausedMeeting !== null && currentState === "stopped" && lastStatus.ready !== false;
+    start.disabled = ["starting", "stopping", "switching"].includes(currentState) || (currentState === "stopped" && lastStatus.ready === false) || !available || source.value === "";
     start.textContent = resumable ? "继续录制（并入原会议）" : active ? "切换录制来源" : "开始实时录制";
     pause.disabled = currentState !== "listening";
     pause.textContent = "暂停（会议保持进行中）";
@@ -124,7 +125,7 @@ export function createLiveAudio() {
       event.name + (event.level > 0.001 ? " · 正在接收声音" : systemCapture ? " · 未检测到明显声音，请向所选输出设备播放" : " · 未检测到明显声音，请在所选软件播放") + (event.lag_seconds ? " · 待识别 " + event.lag_seconds + " 秒" : "") :
       event.state === "reconnecting" ? "正在自动开始下一轮声音连接，已保存的音频继续识别。" :
       event.state === "switching" ? "正在切换所选来源，全文继续保留。" :
-      event.state === "stopping" ? "采集已停止，正在处理已保存音频与逐句分析，请保持窗口打开。" :
+      event.state === "stopping" ? describeLiveProgress(event) :
       event.state === "stopped" ? "采集已停止，保存结果见上方提示；暂停后可继续同一场会议。" : systemCapture ? "选择默认或指定输出设备；将采集该设备上所有应用的播放声音。" : "选择正在播放的软件或浏览器后开始监听。";
     $("reading-profile").disabled = active;
     document.querySelector(".recording-strip").hidden = active;

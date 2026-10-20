@@ -46,14 +46,6 @@ body:not([data-page="live"]) #live-shell { display: none; }
 #workspace-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
 #live-shell.drawer-open #workspace-body { grid-template-columns: minmax(0, 1fr) minmax(310px, 390px); }
 #workspace-content { min-width: 0; }
-/* 宽屏补偿：原文主栏 + 小结/结构副栏同屏，恢复旧版一边看转写一边看小结的能力 */
-@media (min-width: 1200px) {
-  #live-shell[data-tab] #workspace-content { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
-  #live-shell #workspace-transcript { grid-column: 1; grid-row: 1 / span 2; }
-  #live-shell #workspace-minutes { grid-column: 2; grid-row: 1; }
-  #live-shell #workspace-structure { grid-column: 2; grid-row: 2; }
-  #live-shell #workspace-minutes, #live-shell #workspace-structure { min-width: 0; max-height: clamp(180px, calc(33dvh - 8px), 442px); overflow: auto; }
-}
 body[data-page="live"] #live-shell main { display: block; padding: 0; height: clamp(480px, 66dvh, 900px); min-height: 0; }
 body[data-page="live"] #live-shell main > .left { display: flex !important; flex-direction: column; width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 0; background: var(--panel); overflow: hidden; }
 #live-shell .panel-head { flex-wrap: wrap; padding: 16px 20px; gap: 8px; }

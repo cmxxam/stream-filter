@@ -1,4 +1,5 @@
 import {hasNativeCapability} from "./platforms/bridge.js";
+import {describeLiveProgress} from "./live-progress.js?v=live-drain-1";
 
 // Presentation only: keep the existing controls, handlers and server contracts.
 export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
@@ -20,7 +21,7 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
     </section>
     <section id="workspace-session" aria-label="当前记录状态" hidden>
       <div><strong id="workspace-meeting-name">当前会议</strong><p id="workspace-source-name"></p></div>
-      <div id="workspace-session-status"><strong id="workspace-phase" role="status"></strong><span>本段 <span id="workspace-elapsed">00:00</span></span></div>
+      <div id="workspace-session-status"><strong id="workspace-phase" role="status"></strong><span>本段 <span id="workspace-elapsed">00:00</span></span><span id="workspace-processing-status" role="status"></span></div>
       <div class="session-actions"><button id="workspace-pause">暂停</button><button id="workspace-stop">结束并保存</button><button id="workspace-cancel-input" hidden>取消启动</button><button data-workspace-drawer="source">音源详情</button></div>
     </section>
     <div id="workspace-notices" aria-live="polite"></div>
@@ -125,19 +126,15 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
   let micPending = false;
   const phaseNames = {starting: "准备中", listening: "正在录制", reconnecting: "恢复连接中", switching: "切换来源中", paused: "已暂停 · 可继续同一会议", stopping: "正在停止采集", processing: "正在处理尾句", saving: "正在保存", completed: "已归档", error: "录制或保存失败"};
   const drawerNames = {sentence: "句子详情", settings: "本场设置", phone: "连接手机副屏", diagnostics: "状态详情", source: "音源详情"};
-  const wideReading = window.matchMedia("(min-width: 1200px)");
   function tab(name, focus = false) {
-    const wide = wideReading.matches;
     for (const button of shell.querySelectorAll("[data-workspace-tab]")) {
       const selected = button.dataset.workspaceTab === name;
       button.setAttribute("aria-selected", String(selected)); button.tabIndex = selected ? 0 : -1;
-      // 宽屏补偿：三个阅读面板同屏并排（原文主栏 + 小结/结构副栏），页签仅作定位高亮。
-      $("workspace-" + button.dataset.workspaceTab).hidden = !selected && !wide;
+      $("workspace-" + button.dataset.workspaceTab).hidden = !selected;
       if (selected && focus) button.focus();
     }
     shell.dataset.tab = name;
   }
-  wideReading.addEventListener("change", () => tab(shell.dataset.tab || "transcript"));
   function closeDrawer(restoreFocus = true) {
     drawer = null; $("workspace-drawer").hidden = true; shell.classList.remove("drawer-open");
     shell.querySelectorAll("[data-workspace-drawer]").forEach(button => button.setAttribute("aria-expanded", "false"));
@@ -170,7 +167,7 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
   function render() {
     const browser = currentInput?.kind === "browser_microphone";
     const active = !browser && ["starting", "listening", "reconnecting", "switching", "stopping"].includes(live.state);
-    const resumable = !browser && paused;
+    const resumable = !browser && paused && live.state === "stopped" && live.ready !== false;
     const occupied = active || resumable || busyInput || !!currentMeeting?.in_progress || !!currentInput;
     const pendingStart = busyInput && !currentInput && !active && !resumable && !currentMeeting?.in_progress;
     const phase = browser ? currentInput.state : resumable ? "paused" : active ? live.state : currentInput?.state || (busyInput ? "starting" : "completed");
@@ -184,7 +181,9 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
     $("workspace-completed").hidden = !archivedId || occupied || readyForNext;
     $("workspace-meeting-name").textContent = (pendingStart ? $("meeting-name").value : currentMeeting?.name) || "当前会议";
     $("workspace-source-name").textContent = (browser || currentInput?.kind === "file" ? currentInput.name : live.device_name || live.name) || (busyInput ? "正在准备输入来源" : "声音来源待确认");
-    $("workspace-phase").textContent = phaseNames[phase] || "正在处理已有材料";
+    $("workspace-phase").textContent = !browser && phase === "stopping" && live.capture_stopped ?
+      (live.processing_phase === "saving" ? "正在保存本段" : "正在处理已录音频") : phaseNames[phase] || "正在处理已有材料";
+    $("workspace-processing-status").textContent = describeLiveProgress(browser ? currentInput : live);
     if (currentInput?.error) { $("live-error").hidden = false; $("live-error").textContent = currentInput.error; }
     const seconds = Number(currentInput && currentInput.kind !== "live" ? currentInput.seconds || 0 : live.seconds || 0);
     $("workspace-elapsed").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;

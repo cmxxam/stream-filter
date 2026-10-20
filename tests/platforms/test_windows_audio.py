@@ -136,6 +136,25 @@ async def test_start_failure_releases_native_manager(monkeypatch):
     assert manager.terminated == 1
 
 
+async def test_overflow_drains_all_accepted_pcm_and_resampler_tail_before_error(monkeypatch):
+    manager = FakeManager()
+    install_fake(monkeypatch, manager)
+    source = audio.WindowsLoopbackSource(queue_seconds=0.04)
+    await source.start()
+    blocks = []
+    with pytest.raises(CaptureError, match="audio queue overflow"):
+        async for block in source.chunks():
+            blocks.append(block)
+    await source.close()
+    expected = audio.StreamingPcm16Converter(48000, 2)
+    pcm = b"\x00\x20" * 2 * source.stats["accepted_frames"]
+    assert b"".join(blocks) == b"".join(expected.push(pcm) + expected.finish())
+    assert source.stats["accepted_frames"] == source.stats["processed_frames"] == 1920
+    assert source.stats["rejected_frames"] == 960
+    assert source.stats["queue_overflows"] == 1
+    assert manager.closed == manager.terminated == 1
+
+
 @pytest.mark.parametrize("rate", [44100, 48000])
 def test_pcm_conversion_is_partition_invariant_and_preserves_duration(rate):
     samples = np.full((rate + 173, 2), 4000, dtype="<i2").tobytes()

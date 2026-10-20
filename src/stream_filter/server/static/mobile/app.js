@@ -1,6 +1,7 @@
 import {createHistory} from "./history.js?v=mobile-history-3";
 import {createControls} from "./controls.js?v=mobile-history-3";
 import {CompanionState, decisionFor} from "./state.js?v=mobile-history-3";
+import {describeLiveProgress} from "../live-progress.js?v=live-drain-1";
 
 const $ = id => document.getElementById(id);
 const state = new CompanionState();
@@ -43,7 +44,7 @@ function renderStatus() {
   } else {
     const label = meeting.paused && state.capabilities?.restricted_settings ? "会议已暂停" : meeting.ended_at && !meeting.in_progress ? "最近结束的会议" : states[state.live.state] || "会议状态待更新";
     const timing = duration(meeting.in_progress ? state.live.seconds : state.live.duration_s);
-    $("meeting-state").textContent = [label, meeting.topic, timing ? `${meeting.in_progress ? "本段采集" : "已归档音频"} ${timing}` : ""].filter(Boolean).join(" · ");
+    $("meeting-state").textContent = [label, describeLiveProgress(state.live), meeting.topic, timing ? `${meeting.in_progress ? "本段采集" : "已归档音频"} ${timing}` : ""].filter(Boolean).join(" · ");
   }
   const rows = state.sentences();
   const actions = rows.filter(row => decisionFor(row)?.action_item).length;

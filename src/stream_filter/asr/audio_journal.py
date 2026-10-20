@@ -64,6 +64,19 @@ class AudioJournal:
                 self.changed.clear()
                 await self.changed.wait()
 
+    def read_pcm(self, byte_start: int, byte_end: int) -> bytes:
+        """Read a saved PCM slice without moving the recognition consumer's cursor."""
+        with self.io_lock:
+            if self.writer.closed:
+                raise RuntimeError("录音已经关闭")
+            start = max(0, byte_start) // 2 * 2
+            end = min(self.written, byte_end) // 2 * 2
+            if end <= start:
+                return b""
+            with self.path.open("rb", buffering=0) as reader:
+                reader.seek(start)
+                return reader.read(end - start)
+
     def finish(self):
         if not self.finished:
             self.finished = True

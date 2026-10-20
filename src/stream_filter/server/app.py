@@ -433,6 +433,7 @@ def create_app(
     enable_summary: bool = True,
     model_store: ModelStore | None = None,
     pairing_connection: PairingConnection | None = None,
+    wait_for_pause: bool = True,
 ) -> FastAPI:
     config = config or load_config()
     if os.environ.get("STREAM_FILTER_API_TIMEOUT"):
@@ -614,7 +615,14 @@ def create_app(
             return browser_capture.snapshot()
         if active_meeting is not None:
             native = active_meeting.get("kind") == "live"
-            paused = bool(active_meeting.get("paused"))
+            paused = bool(active_meeting.get("paused")) and (
+                not native
+                or (
+                    live.status["state"] == "stopped"
+                    and not audio_lock.locked()
+                    and (live.task is None or live.task.done())
+                )
+            )
             return {
                 "kind": "live" if native else "file",
                 "meeting_id": active_meeting["id"],
@@ -624,6 +632,21 @@ def create_app(
                 "seconds": live.status.get("seconds", 0) if native else 0,
                 "can_pause": native and live.status["state"] == "listening",
                 "can_stop": True,
+                **(
+                    {
+                        key: live.status.get(key)
+                        for key in (
+                            "capture_stopped",
+                            "processing_phase",
+                            "processed_seconds",
+                            "lag_seconds",
+                            "ready",
+                            "error",
+                        )
+                    }
+                    if native
+                    else {}
+                ),
             }
         return None
 
@@ -2379,7 +2402,8 @@ def create_app(
         if active_meeting is None or active_meeting.get("kind") != "live":
             raise HTTPException(status_code=409, detail="当前录制没有关联的会议记录")
         active_meeting["paused"] = True
-        await live.stop()
+        live.publish(pause_requested=True)
+        await live.stop(wait=wait_for_pause)
         _mobile_changed()
         return {
             "paused": True,

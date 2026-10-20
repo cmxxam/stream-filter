@@ -182,6 +182,7 @@ class WindowsLoopbackSource:
             "output_frames": 0,
             "flushed_frames": 0,
             "queue_overflows": 0,
+            "rejected_frames": 0,
             "queue_capacity_blocks": self._queue.maxsize,
             "stream_opened": False,
             "stream_closed": False,
@@ -215,6 +216,7 @@ class WindowsLoopbackSource:
             self.stats["accepted_frames"] += frame_count
         except queue.Full:
             self.stats["queue_overflows"] += 1
+            self.stats["rejected_frames"] += frame_count
             self._fail(CaptureError("audio queue overflow; consumer cannot keep up"))
             return None, audio.paAbort
         return None, audio.paContinue
@@ -306,9 +308,12 @@ class WindowsLoopbackSource:
         opening = self._opening
         try:
             await asyncio.shield(opening)
+            producer_closed = False
             while True:
-                if self._failure is not None:
-                    raise self._failure
+                if self._failure is not None and not producer_closed:
+                    # Join the producer before draining everything already accepted.
+                    await asyncio.to_thread(self._close_native)
+                    producer_closed = True
                 try:
                     data = self._queue.get_nowait()
                 except queue.Empty:
@@ -316,7 +321,9 @@ class WindowsLoopbackSource:
                         # stop_stream() waits for any callback already in flight.
                         # Join native cleanup before treating an empty queue as
                         # EOF; that callback may still be accepting its final PCM.
-                        await asyncio.to_thread(self._close_native)
+                        if not producer_closed:
+                            await asyncio.to_thread(self._close_native)
+                            producer_closed = True
                         if not self._queue.empty():
                             continue
                         break
@@ -335,8 +342,6 @@ class WindowsLoopbackSource:
                     self.stats["processed_frames"] = self._converter.input_frames
                     self.stats["output_frames"] += len(block) // 2
                     yield block
-            if self._failure is not None:
-                raise self._failure
             if self._converter is not None:
                 for block in self._converter.finish():
                     self.stats["output_frames"] += len(block) // 2

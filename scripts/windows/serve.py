@@ -48,6 +48,7 @@ def main():
         create_app(
             config,
             model_store=model_store,
+            wait_for_pause=False,
             pairing_connection=PairingConnection(
                 host, args.port, "windows", "windows-source", guard_invitations=True
             ),

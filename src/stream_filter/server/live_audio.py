@@ -85,6 +85,13 @@ class LiveAudioSession:
             interruptions=0,
             max_session_seconds=None,
             saved_seconds=0,
+            processed_seconds=0,
+            capture_stopped=False,
+            capture_error=None,
+            capture_stats={},
+            processing_phase="capturing",
+            pause_requested=False,
+            ready=False,
             **self.capture_options,
         )
         self.task = asyncio.create_task(self._run(pid, source))
@@ -103,13 +110,21 @@ class LiveAudioSession:
 
     def _completed(self, task):
         if task.cancelled():
-            self.publish(state="error", error="监听任务被终止", level=0)
+            error = "监听任务被终止"
         elif task.exception() is not None:
-            self.publish(state="error", error=str(task.exception()), level=0)
+            error = str(task.exception())
         else:
+            self.pipeline.bus.publish({"type": "mobile_settings_changed"})
             return
-        if self.on_finished is not None:
-            asyncio.create_task(self.on_finished())
+        self.publish(
+            state="error",
+            error=error,
+            level=0,
+            ready=False,
+            capture_stopped=True,
+            processing_phase="error",
+        )
+        self.pipeline.bus.publish({"type": "mobile_settings_changed"})
 
     async def _events(self, front, offset, asr_batch_ms=None):
         events = (
@@ -117,6 +132,7 @@ class LiveAudioSession:
             if isinstance(front, RecognitionResult)
             else self.asr.sentence_events(front)
         )
+        speaker_labels = {}
         for event in events:
             event.asr_batch_ms = asr_batch_ms
             event.audio_ref = {"id": self.journal.directory.name, "offset": offset, "kind": "pcm"}
@@ -125,7 +141,10 @@ class LiveAudioSession:
             if event.end is not None:
                 event.end += offset
             if event.kind == "line" and event.final_sentence and self.speaker_labeler is not None:
-                event.speaker = self._label_speaker(event, offset)
+                span = (event.start, event.end)
+                if span not in speaker_labels:
+                    speaker_labels[span] = await self._worker(self._label_speaker, event, offset)
+                event.speaker = speaker_labels[span]
             await self.pipeline.push_asr_event(event)
             if event.kind != "partial" and self.journal is not None:
                 self.journal.record("transcript", text=event.text, start=event.start, end=event.end)
@@ -136,6 +155,8 @@ class LiveAudioSession:
                 and (event.recognition or {}).get("runtime") != "online"
             ):
                 self._schedule_verify(event, offset)
+            # Publishing to an asyncio queue alone does not yield to capture/SSE consumers.
+            await asyncio.sleep(0)
 
     def _schedule_verify(self, event, offset):
         source_id = len(self.pipeline.transcript())
@@ -174,12 +195,10 @@ class LiveAudioSession:
             byte_end = self.journal.written - self.journal.written % 2
         if byte_end - byte_start < 3200:
             return b""
-        with self.journal.io_lock:
-            self.journal.reader.seek(byte_start)
-            return self.journal.reader.read(byte_end - byte_start)
+        return self.journal.read_pcm(byte_start, byte_end)
 
     async def _verify_sentence(self, source_id, event, offset):
-        pcm = self._sentence_pcm(event, offset)
+        pcm = await self._worker(self._sentence_pcm, event, offset)
         if not pcm:
             return
         scene = effective_recognition_context(self.asr.config)
@@ -239,9 +258,7 @@ class LiveAudioSession:
             byte_end = self.journal.written - self.journal.written % 2
         if byte_end - byte_start < 32000:
             return None
-        with self.journal.io_lock:
-            self.journal.reader.seek(byte_start)
-            pcm = self.journal.reader.read(byte_end - byte_start)
+        pcm = self.journal.read_pcm(byte_start, byte_end)
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         return self.speaker_labeler.label(samples)
 
@@ -261,7 +278,7 @@ class LiveAudioSession:
             await self.consume_online(journal, offset)
             return
         await self.prepare()
-        self.recognizer.reset()
+        await self._worker(self.recognizer.reset)
         self.asr.reset_sentences()
         default_chunk = (
             0.1
@@ -285,11 +302,16 @@ class LiveAudioSession:
             front, processed = await self._worker(self.recognizer.decode, chunk)
             self.processed_seconds = processed
             await self._events(front, offset, (time.monotonic() - decode_started) * 1000)
-            self.publish(lag_seconds=round(max(0, journal.written / 32000 - processed), 1))
+            self.publish(
+                processed_seconds=round(processed, 1),
+                lag_seconds=round(max(0, journal.written / 32000 - processed), 1),
+            )
+        self.publish(processing_phase="finalizing")
         decode_started = time.monotonic()
         final = await self._worker(self.recognizer.finish)
         await self._events(final, offset, (time.monotonic() - decode_started) * 1000)
         await self._events(RecognitionResult(list(self.asr.finish_sentence())), offset)
+        self.publish(processing_phase="analysis")
         await self.pipeline.finish_input()
         if self.verify_tasks:
             # 停止前等在途复核完成，保证归档原稿带上云端对照与修订结果
@@ -343,7 +365,7 @@ class LiveAudioSession:
                 await sent(self.processed_seconds)
         else:
             raise ValueError("未知在线语音识别服务")
-        self.publish(lag_seconds=0)
+        self.publish(lag_seconds=0, processing_phase="analysis")
         await self.pipeline.finish_input()
 
     async def _run(self, pid, source):
@@ -359,6 +381,7 @@ class LiveAudioSession:
         self.journal = journal
         offset = self.audio_offset
         consumer = asyncio.create_task(self._consume(journal, offset))
+        completion_started = False
         try:
             failures = 0
             while not self.stop_requested:
@@ -442,12 +465,30 @@ class LiveAudioSession:
                 if consumer in done:
                     await consumer
                     raise RuntimeError("语音识别任务提前结束")
-            self.publish(state="stopping", level=0)
+            self.publish(
+                state="stopping", level=0, capture_stopped=True, processing_phase="recognizing"
+            )
             journal.finish()
             await consumer
-            self.publish(state="stopped", level=0, lag_seconds=0)
+            self.publish(processing_phase="saving")
             if self.on_finished is not None:
+                completion_started = True
                 await self.on_finished()
+        except Exception as error:
+            # Report capture failure before waiting for the saved audio to finish decoding.
+            self.publish(
+                state="stopping",
+                level=0,
+                error=str(error),
+                capture_error=str(error),
+                capture_stats=dict(getattr(self.source, "stats", {})),
+                capture_stopped=True,
+                processing_phase="recognizing",
+            )
+            journal.record(
+                "capture_error", error=str(error), capture_stats=getattr(self.source, "stats", {})
+            )
+            raise
         finally:
             try:
                 if self.source is not None:
@@ -457,8 +498,16 @@ class LiveAudioSession:
                     journal.finish()
                     await consumer
                 finally:
-                    journal.close()
-                    self.source = None
+                    try:
+                        if self.verify_tasks:
+                            await asyncio.gather(*self.verify_tasks, return_exceptions=True)
+                        if not completion_started and self.on_finished is not None:
+                            self.publish(processing_phase="saving")
+                            await self.on_finished()
+                    finally:
+                        journal.close()
+                        self.source = None
+        self.publish(state="stopped", level=0, lag_seconds=0, ready=True, processing_phase="done")
 
     async def stop(self, *, wait=True):
         if self.task is None or self.task.done():

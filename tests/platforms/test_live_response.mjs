@@ -45,6 +45,17 @@ test("restoring and starting preserves the service policy until the user edits i
     assert.equal(JSON.parse(writes[0].options.body).max_wait_s, 20);
     await element("start-listening").listeners.click();
     assert.equal(calls.filter(c => c.path.endsWith("response-policy") && c.options.method === "POST").length, 1);
+    await live.syncSettings({meeting_id: "paused-meeting", capabilities: {resume: true}});
+    live.update({state: "stopping", seconds: 30, level: 0, capture_stopped: true, ready: false, lag_seconds: 8});
+    assert.equal(element("start-listening").disabled, true);
+    assert.equal(element("compact-resume").disabled, true);
+    assert.match(element("live-detail").textContent, /8\.0/);
+    live.update({state: "stopped", seconds: 30, level: 0, ready: false});
+    assert.equal(element("start-listening").disabled, true);
+    live.update({state: "stopped", seconds: 30, level: 0, ready: true, pause_requested: true});
+    assert.equal(element("start-listening").disabled, false);
+    assert.equal(element("compact-resume").disabled, false);
+    assert.match(element("start-listening").textContent, /继续录制/);
   } finally {
     for (const [key, value] of Object.entries(originals)) {
       if (value === undefined) delete globalThis[key]; else globalThis[key] = value;

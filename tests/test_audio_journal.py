@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import os
 import uuid
@@ -8,6 +9,68 @@ from pathlib import Path
 import pytest
 
 from stream_filter.asr.audio_journal import AudioJournal
+
+
+async def test_slice_reads_do_not_move_sequential_recognition_cursor(tmp_path):
+    pcm = b"".join(bytes([marker, 0]) * 16000 for marker in (1, 2, 3, 4))
+    journal = AudioJournal(tmp_path / "slices")
+    try:
+        journal.append(pcm)
+        stream = journal.chunks(64000)
+        assert await anext(stream) == pcm[:64000]
+        assert await asyncio.to_thread(journal.read_pcm, 0, 48000) == pcm[:48000]
+        assert journal.read_pcm(32000, 75200) == pcm[32000:75200]
+        assert journal.reader.tell() == journal.read == 64000
+        journal.finish()
+        assert b"".join([block async for block in stream]) == pcm[64000:]
+    finally:
+        journal.close()
+    with pytest.raises(RuntimeError, match="已经关闭"):
+        journal.read_pcm(0, 2)
+
+
+async def test_slice_at_saved_boundary_does_not_lose_unconsumed_tail(tmp_path):
+    journal = AudioJournal(tmp_path / "tail")
+    try:
+        pcm = b"\x01\x00" * 35200
+        journal.append(pcm)
+        stream = journal.chunks(64000)
+        assert await anext(stream) == pcm[:64000]
+        assert journal.read_pcm(0, 75201) == pcm
+        assert journal.read_pcm(-1, 3) == pcm[:2]
+        journal.finish()
+        assert [block async for block in stream] == [pcm[64000:]]
+        assert journal.read == journal.written == len(pcm)
+    finally:
+        journal.close()
+
+
+async def test_ten_minutes_of_pcm_survives_interleaved_slice_reads(tmp_path):
+    """Accelerated data integrity check; not ten minutes of real capture or ASR."""
+    journal = AudioJournal(tmp_path / "ten-minutes")
+    expected, actual = hashlib.sha256(), hashlib.sha256()
+
+    async def produce():
+        for second in range(600):
+            pcm = second.to_bytes(2, "little") * 16000
+            expected.update(pcm)
+            journal.append(pcm)
+            await asyncio.sleep(0)
+        journal.finish()
+
+    try:
+        producer = asyncio.create_task(produce())
+        async for pcm in journal.chunks(32000):
+            actual.update(pcm)
+            if journal.read % 320000 == 0:
+                await asyncio.to_thread(
+                    journal.read_pcm, max(0, journal.read - 48000), journal.read + 11200
+                )
+        await producer
+        assert journal.read == journal.written == 600 * 32000
+        assert actual.digest() == expected.digest()
+    finally:
+        journal.close()
 
 
 async def test_real_capture_survives_more_than_thirty_seconds_backlog(tmp_path):
