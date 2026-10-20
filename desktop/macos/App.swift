@@ -808,9 +808,14 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             if (pauseTest) {
                 document.querySelector('#context-focus').value = '数据库原理：函数依赖、关系模式';
                 document.querySelector('#context-terms').value = '部分函数依赖，X→Y，主属性';
+                for (const id of ['context-focus', 'context-terms']) document.getElementById(id).dispatchEvent(new Event('input', {bubbles: true}));
                 document.querySelector('#context-form button').click();
-                await new Promise(resolve => setTimeout(resolve, 500));
-                const guidance = await request('/api/state');
+                const guidanceDeadline = Date.now() + 30000;
+                let guidance;
+                do {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    guidance = await request('/api/state');
+                } while (!Object.values(guidance.topics).some(description => description.includes('部分函数依赖')) && Date.now() < guidanceDeadline);
                 if (!Object.values(guidance.topics).some(description => description.includes('部分函数依赖'))) throw Error('录制中的术语未进入话题');
                 document.querySelector('#pause-listening').click();
                 const pauseDeadline = Date.now() + 90000;
