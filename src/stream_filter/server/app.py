@@ -1156,6 +1156,7 @@ def create_app(
             if active_meeting.get("paused"):
                 # 暂停续录：把本段音频与句子先并入会议但不归档，恢复后继续写入同一场
                 await asyncio.to_thread(_checkpoint_meeting, duration)
+                active_meeting["checkpointed_run_id"] = run_id
                 while await rolling.process(active_meeting["id"]):
                     pass
             else:
@@ -2977,7 +2978,9 @@ def create_app(
                 raise HTTPException(409, "本段仍在识别或保存，请等待处理完成后结束会议")
             duration = (
                 live.journal.written / 32000
-                if live.status["state"] == "error" and live.journal is not None
+                if live.status["state"] == "error"
+                and live.journal is not None
+                and active_meeting.get("checkpointed_run_id") != live.status.get("run_id")
                 else 0
             )
             await asyncio.to_thread(_save_active_meeting, duration, asyncio.get_running_loop())
