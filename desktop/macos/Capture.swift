@@ -201,8 +201,13 @@ struct Capture {
         }
         if args == ["--applications"] {
             let applications = NSWorkspace.shared.runningApplications.filter {
-                $0.activationPolicy == .regular
-            }.map { ApplicationInfo(pid: $0.processIdentifier, name: $0.localizedName ?? "未命名软件", bundle_id: $0.bundleIdentifier ?? "") }
+                $0.activationPolicy == .regular && $0.processIdentifier > 0 && !$0.isTerminated
+                    && !($0.bundleIdentifier ?? "").isEmpty
+            }.map { application in
+                let name = application.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return ApplicationInfo(pid: application.processIdentifier, name: name.isEmpty ? "未命名软件" : name,
+                                       bundle_id: application.bundleIdentifier!)
+            }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             FileHandle.standardOutput.write(try JSONEncoder().encode(applications))
             return
