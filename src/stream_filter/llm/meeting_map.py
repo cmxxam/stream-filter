@@ -62,6 +62,18 @@ class MapAudit(BaseModel):
     additions: list[MapPoint] = Field(default_factory=list)
 
 
+def normalize_audit_kinds(raw: str) -> tuple[str, set[int]]:
+    data = json.loads(raw)
+    uncertain = set()
+    additions = data.get("additions", []) if isinstance(data, dict) else None
+    if isinstance(additions, list):
+        for index, addition in enumerate(additions):
+            if isinstance(addition, dict) and addition.get("kind") == "uncertain":
+                addition["kind"] = "context"
+                uncertain.add(index)
+    return (json.dumps(data, ensure_ascii=False) if uncertain else raw), uncertain
+
+
 def audit_sections(
     raw: str,
     sections: list[dict],
@@ -69,7 +81,8 @@ def audit_sections(
     terms: list[dict],
     context: dict | None = None,
 ) -> tuple[list[dict], dict]:
-    parsed = MapAudit.model_validate_json(raw)
+    normalized, uncertain_additions = normalize_audit_kinds(raw)
+    parsed = MapAudit.model_validate_json(normalized)
     drafts = {
         f"s{section_index + 1}p{point_index + 1}": point
         for section_index, section in enumerate(sections)
@@ -181,7 +194,10 @@ def audit_sections(
             ]
             in {"unchecked", "suspect", "incomplete"}
         ]
-        if missing or unresolved:
+        if index in uncertain_additions:
+            status = "uncertain"
+            reason = "模型将存疑状态填入内容类型；原文保留在复核记录，核实前不进入确认结构图。"
+        elif missing or unresolved:
             status = "uncertain"
             reason = "补充要点依据仍需核实：" + (
                 "、".join(missing) if missing else "原句" + "、".join(map(str, unresolved))
@@ -212,6 +228,7 @@ def audit_sections(
                 "reason": reason,
                 "draft": None,
                 "evidence": evidence,
+                **({"original_kind": "uncertain"} if index in uncertain_additions else {}),
             }
         )
     return checked, {

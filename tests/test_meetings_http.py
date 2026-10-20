@@ -28,6 +28,8 @@ async def service(tmp_path, monkeypatch):
     config = load_config()
     config["llm"]["provider"] = "api"
     config["meetings_directory"] = str(tmp_path / "Meetings")
+    config["preferences_directory"] = str(tmp_path / "Preferences")
+    config["asr"]["recording_directory"] = str(tmp_path / "Recordings")
     app = create_app(config)
     server = uvicorn.Server(
         uvicorn.Config(app, log_level="error", access_log=False, proxy_headers=False)
@@ -244,6 +246,7 @@ async def test_workspace_navigation_and_real_folder_creation(service):
         )
         try:
             page = await browser.new_page(viewport={"width": 1280, "height": 820})
+            await page.add_init_script("localStorage.setItem('stream-filter.tutorial.done', '1')")
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             await page.goto(url)
@@ -309,17 +312,30 @@ async def test_live_guidance_and_reading_space_remain_usable(service):
             page = await browser.new_page()
             for width, height in [(1280, 800), (1024, 700), (390, 844)]:
                 await page.set_viewport_size({"width": width, "height": height})
-                await page.goto(url)
-                assert await page.locator("#context-form").is_visible(), (
-                    "录制前的场景引导被折叠隐藏"
+                await page.add_init_script(
+                    "localStorage.setItem('stream-filter.tutorial.done', '1')"
                 )
+                await page.goto(url)
+                await page.locator("#prepare-settings").click()
+                assert await page.locator("#context-form").is_visible(), (
+                    "本场设置入口没有展示场景引导"
+                )
+                assert await page.locator("#workspace-drawer-close").is_visible()
+                await page.locator("#workspace-drawer-close").click()
+                await page.get_by_role("button", name="使用教程", exact=True).click()
+                await page.locator("#help-tour").click()
+                await page.locator(".tour-card").get_by_role("button", name="下一步").click()
+                await page.locator(".tour-card").get_by_role("button", name="下一步").click()
+                await page.locator(".tour-card").get_by_role("button", name="下一步").click()
+                await page.locator(".tour-card").get_by_role("button", name="下一步").click()
+                assert await page.locator("#workspace-tabs").is_visible()
                 reading = await page.locator("#transcript").bounding_box()
                 assert reading["height"] >= 240, f"{width}宽度下全文阅读区域被挤压：{reading}"
                 assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                controls = ["#context-form", ".live-controls", "main", "footer"]
-                boxes = [await page.locator(selector).bounding_box() for selector in controls]
-                for left, right in zip(boxes, boxes[1:], strict=False):
-                    assert left["y"] + left["height"] <= right["y"] + 1, "主要操作区域相互遮挡"
+                assert await page.locator("#workspace-transcript").is_visible()
+                assert await page.locator("#workspace-minutes").is_hidden()
+                assert await page.locator("#workspace-structure").is_hidden()
+                await page.keyboard.press("Escape")
         finally:
             await browser.close()
 
@@ -341,6 +357,7 @@ async def test_compact_selection_survives_live_updates(service):
             page = await browser.new_page(viewport={"width": 1280, "height": 820})
             await page.add_init_script("localStorage.setItem('stream-filter.tutorial.done', '1')")
             await page.goto(url)
+            await page.get_by_role("button", name="使用教程", exact=True).click()
             await page.locator("#compact-window").click()
             await page.wait_for_function(
                 "text => document.getElementById('compact-text').textContent === text", arg=first

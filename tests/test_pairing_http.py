@@ -16,7 +16,7 @@ from stream_filter.server.pairing import COOKIE_NAME, lan_addresses
 
 
 @pytest_asyncio.fixture
-async def paired_service():
+async def paired_service(tmp_path):
     addresses = lan_addresses()
     if not addresses:
         raise RuntimeError("真实局域网测试需要至少一个已连接的 IPv4 局域网接口")
@@ -27,6 +27,9 @@ async def paired_service():
     port = listener.getsockname()[1]
     config = load_config()
     config["llm"]["provider"] = "ollama"
+    config["meetings_directory"] = str(tmp_path / "Meetings")
+    config["preferences_directory"] = str(tmp_path / "Preferences")
+    config["asr"]["recording_directory"] = str(tmp_path / "Recordings")
     app = create_app(config)
     server = uvicorn.Server(
         uvicorn.Config(app, log_level="error", access_log=False, proxy_headers=False)
@@ -127,6 +130,10 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
         assert missing_file.status_code == 404
         assert missing_file.json() == {"detail": "音频文件不存在"}
         changed = await device.post("/api/strength", json={"strength": 70})
+        assert changed.status_code == 403
+        assert (await desktop.get("/api/state")).json()["strength"] == 50
+        changed = await desktop.post("/api/strength", json={"strength": 70})
+        assert changed.status_code == 200
         assert changed.json()["strength"] == 70
         assert (await desktop.get("/api/state")).json()["strength"] == 70
         assert (
@@ -142,7 +149,7 @@ async def test_real_lan_pairing_controls_http_websocket_and_revoked_stream(paire
             "/api/strength", json={"strength": 1}, headers={"Origin": "https://attacker.example"}
         )
         assert cross_origin.status_code == 403
-        assert (await device.post("/api/strength", data={"strength": "1"})).status_code == 415
+        assert (await desktop.post("/api/strength", data={"strength": "1"})).status_code == 415
 
         ws_url = lan_url.replace("http", "ws", 1) + "/ws/events"
         async with connect(ws_url, additional_headers={"Cookie": cookie.split(";", 1)[0]}) as ws:

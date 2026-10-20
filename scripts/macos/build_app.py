@@ -172,7 +172,6 @@ def main():
     temp.mkdir(exist_ok=True)
     environment = {
         **os.environ,
-        "TMPDIR": str(temp),
         "CLANG_MODULE_CACHE_PATH": str(temp / "modules"),
     }
     sdk = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
@@ -182,6 +181,10 @@ def main():
             "swiftc",
             "-parse-as-library",
             "-O",
+            "-file-prefix-map",
+            f"{ROOT}=.",
+            "-debug-prefix-map",
+            f"{ROOT}=.",
             "-sdk",
             sdk,
             "-target",

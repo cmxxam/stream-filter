@@ -434,6 +434,7 @@ def create_app(
     model_store: ModelStore | None = None,
     pairing_connection: PairingConnection | None = None,
     wait_for_pause: bool = True,
+    meeting_map: MeetingMap | None = None,
 ) -> FastAPI:
     config = config or load_config()
     if os.environ.get("STREAM_FILTER_API_TIMEOUT"):
@@ -592,7 +593,7 @@ def create_app(
     rechecker = AudioRechecker(config["asr"], _enhanced_recheck_config)
     recheck_lock = asyncio.Lock()
     live_rechecks: dict[str, dict] = {}
-    meeting_map = MeetingMap(config)
+    meeting_map = meeting_map if meeting_map is not None else MeetingMap(config)
     completion_tasks: set[asyncio.Task] = set()
     structure_busy: set[str] = set()
     meetings_root = Path(config.get("meetings_directory", data_root("Meetings")))
@@ -637,7 +638,9 @@ def create_app(
                         key: live.status.get(key)
                         for key in (
                             "capture_stopped",
+                            "capture_error",
                             "processing_phase",
+                            "failure_phase",
                             "processed_seconds",
                             "lag_seconds",
                             "ready",
@@ -868,11 +871,13 @@ def create_app(
         new_audio = []
         audio_sources = []
         pending_audio = active_meeting.get("pending_audio", [])
+        archived = active_meeting.setdefault("archived_audio", {})
         for source in pending_audio:
-            name, references = _archive_audio(active_meeting["id"], source)
+            if source not in archived:
+                archived[source] = _archive_audio(active_meeting["id"], source)
+            name, references = archived[source]
             new_audio.append(name)
             audio_sources.extend(references)
-        active_meeting["pending_audio"] = []
         payload["new_audio"] = new_audio
         payload["audio_sources"] = audio_sources
         payload["recording_checkpoint"] = None
@@ -880,6 +885,7 @@ def create_app(
             Path(source).parent.name for source in pending_audio if Path(source).suffix == ".pcm"
         ]
         _save_transcript_payload(active_meeting["id"], payload)
+        active_meeting["pending_audio"] = []
         active_meeting["recorded_seconds"] = payload["duration_s"] or 0
         active_meeting["start_source_id"] = max(
             (sentence["source_id"] for sentence in pipeline.transcript()), default=0
@@ -1117,11 +1123,7 @@ def create_app(
         emit({"type": "meeting_save_progress", "state": "saving", "id": meeting_id})
         new_audio = []
         audio_sources = []
-        pending_audio = (
-            active_meeting.get("pending_audio", [])
-            if active_meeting.get("kind") == "browser"
-            else active_meeting.pop("pending_audio", [])
-        )
+        pending_audio = active_meeting.get("pending_audio", [])
         archived = active_meeting.setdefault("archived_audio", {})
         for source in pending_audio:
             if source not in archived:
@@ -1154,6 +1156,7 @@ def create_app(
             if active_meeting.get("paused"):
                 # 暂停续录：把本段音频与句子先并入会议但不归档，恢复后继续写入同一场
                 await asyncio.to_thread(_checkpoint_meeting, duration)
+                active_meeting["checkpointed_run_id"] = run_id
                 while await rolling.process(active_meeting["id"]):
                     pass
             else:
@@ -2314,6 +2317,12 @@ def create_app(
         nonlocal active_meeting
         if active_meeting is not None and active_meeting.get("kind") == "browser":
             raise HTTPException(409, "请先结束并保存浏览器麦克风会议")
+        if (
+            active_meeting is not None
+            and active_meeting.get("kind") == "live"
+            and live.status["state"] == "error"
+        ):
+            raise HTTPException(409, "上次录制尚未成功保存，请先检查错误并结束保存")
         validate_audio_source(body.source)
         if not models.installed("laya-" + config["decision"].get("variant", "fp16")):
             raise HTTPException(status_code=409, detail="请先在模型管理下载 Laya 决策模型")
@@ -2358,6 +2367,8 @@ def create_app(
             and active_meeting.get("kind") == "live"
             and active_meeting.get("paused")
         )
+        if resuming and (live.status["state"] != "stopped" or not live.status.get("ready")):
+            raise HTTPException(status_code=409, detail="本段尚未成功保存，请先检查错误并结束保存")
         if resuming:
             active_meeting["paused"] = False
             active_meeting["start_source_id"] = max(
@@ -2409,6 +2420,9 @@ def create_app(
             "paused": True,
             "meeting": active_meeting["id"],
             "sentences": len(pipeline.transcript()),
+            "state": live.status["state"],
+            "ready": live.status.get("ready", False),
+            "processing_phase": live.status.get("processing_phase"),
         }
 
     @app.post("/api/audio/scope", status_code=202)
@@ -2956,9 +2970,20 @@ def create_app(
                 return {"stopped": True, "state": "stopped", "input": capture.snapshot()}
             capture.stop()
             return {"stopped": False, "state": "stopping", "input": capture.snapshot()}
-        if active_meeting is not None and active_meeting.get("paused"):
-            active_meeting["paused"] = False
-            await asyncio.to_thread(_save_active_meeting, 0, asyncio.get_running_loop())
+        if active_meeting is not None and (
+            active_meeting.get("paused")
+            or (active_meeting.get("kind") == "live" and live.status["state"] == "error")
+        ):
+            if audio_lock.locked() or (live.task is not None and not live.task.done()):
+                raise HTTPException(409, "本段仍在识别或保存，请等待处理完成后结束会议")
+            duration = (
+                live.journal.written / 32000
+                if live.status["state"] == "error"
+                and live.journal is not None
+                and active_meeting.get("checkpointed_run_id") != live.status.get("run_id")
+                else 0
+            )
+            await asyncio.to_thread(_save_active_meeting, duration, asyncio.get_running_loop())
         await live.stop(wait=False)
         tasks = list(file_tasks)
         for task in tasks:
@@ -3455,7 +3480,13 @@ def create_app(
                 meetings.check_access(active_meeting["id"])
             except MeetingError:
                 readable = False
-        ready = bool(readable and paused and not busy)
+        ready = bool(
+            readable
+            and paused
+            and not busy
+            and live.status["state"] == "stopped"
+            and live.status.get("ready")
+        )
         listening = live.status["state"] == "listening"
         return {
             "read": True,
@@ -3512,6 +3543,8 @@ def create_app(
             # The lock protects duplicate phone commands; compute state without counting ourselves.
             paused_ready = bool(
                 active_meeting.get("paused")
+                and live.status["state"] == "stopped"
+                and live.status.get("ready")
                 and not audio_lock.locked()
                 and not file_tasks
                 and (live.task is None or live.task.done())

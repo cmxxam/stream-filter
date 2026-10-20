@@ -12,7 +12,7 @@ Laya长正文按真实token预算无损切分，每批仍经过当前决策模�
 
 ## 0.3.1接入要求
 
-macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。当前先交付源码PR，B据此继续Windows和手机适配，A负责共享接口与后续集成；不追加另一台Mac验收条件。交接排除安装包、本地模型、密钥、私人录音及内部开发记录。
+macOS 0.3.1以本机真实运行与相关测试作为平台交付依据。源码PR供Windows和手机继续适配，Mac应用通过对应Release提供。源码不包含模型权重；Mac应用仅包含启动必需Laya。密钥、私人录音、用户数据及内部开发记录不进入交付内容。
 
 - 识别新增hybrid及独立asr_hybrid_provider/asr_hybrid_mode；复核错误读取live_audio.verify_error，复核用量读取verify_billed_seconds。
 - 原句按(session_id,source_id)更新，recognition.asr_verify和asr_hybrid_compare表示同一句的云端对照，不新增口播句；人工revised优先。
@@ -68,6 +68,10 @@ Windows WASAPI 接入：sources 返回 capabilities 与 outputs，只有 system 
 B消费新增事件时：原文以revision去重；判断以(session_id,seq,analysis_revision)更新现有项；收到context_version更新设置；analysis_backlog显示等待与错误。不可把重判当作新增原句。AsrEvent新增可选asr_batch_ms，现有构造参数兼容；没有实测值时保持null。确认到发布时间不包含ASR与采集等待。
 
 ## 集成交付要求
+
+0.3.1 build9保持Windows入口的wait_for_pause=false及WindowsMeetingMap注入。共享暂停响应增加state/ready/processing_phase；消费者须等待state=stopped且ready=true，收尾中结束或续录返回409。手机capabilities不会在保存失败后开放续录。Mac默认等待暂停保存完成的合同不变。具体字段及处理顺序见api.md“暂停续录”。
+
+活动源码与配置统一位于项目根，构建输出位于build/macos/desktop、分发包位于build/releases。release.yaml是包号和接口标识的唯一来源；用户模型及正式配置保持在用户数据目录，不从开发环境复制。Mac本轮验证不代表Windows设备采集或原生构建通过。
 
 | 工作 | 负责人 | 验收 |
 |---|---|---|

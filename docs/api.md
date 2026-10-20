@@ -477,15 +477,32 @@ structure还包含requests（本次实际请求数）、reused_requests、origin
 
 ### 暂停续录：POST /api/audio/pause
 
-本机JSON空对象请求。处理顺序：停止采集、排空本段识别与分析、保存本段音频及原稿、保留进行中的会议，然后返回202。返回之前可能等待末尾音频处理；202不表示异步忽略保存。
+本机JSON空对象请求。公共create_app默认wait_for_pause=true：停止采集、排空识别与分析、保存本段音频及原稿后返回202，会议保持进行中。Mac正式入口沿用该行为。Windows入口显式wait_for_pause=false：提出暂停后先返回202，后台继续收尾；paused=true仅表示暂停已请求，不代表保存成功。两种入口均须读取GET /api/audio/live或live_audio事件，仅当state=stopped且ready=true时开放续录。
 
 | 响应字段 | 类型 | 说明 |
 |---|---|---|
 | paused | bool | 成功固定true |
 | meeting | string | 当前会议目录标识 |
 | sentences | int | 当前处理进程的累计原句数，包含此前会议 |
+| state | string | 当前采集状态；异步应答通常为stopping，成功收尾为stopped |
+| ready | bool | 仅本段识别、分析与保存成功后为true；false时不得续录 |
+| processing_phase | string/null | 当前处理阶段，枚举及状态字段见下表 |
 
-无进行中的采集或未关联live会议返回409。暂停完成后，POST /api/audio/live按原会议续录；再次开始不会新建会议。各段音频留在同一audio目录，duration_s累计各段采集时长。暂停状态下POST /api/audio/stop结束并归档原会议。监听状态与会议保存状态分别处理。
+无进行中的采集或未关联live会议返回409。暂停成功后POST /api/audio/live按原会议续录；各段音频留在同一audio目录，duration_s累计各段采集时长。暂停处理期间调用/api/audio/live或/api/audio/stop返回409，不提前归档。保存失败时保留原始PCM和待存音频引用，state=error、ready=false；排除保存故障后可在本机明确请求/api/audio/stop重新结束保存，手机不能绕过失败状态续录。未授权远端直接调用这些本机管理接口返回403，手机控制仍通过/api/mobile/control并按capabilities判断。
+
+live_audio事件和GET /api/audio/live增加以下可选字段；手机snapshot.input中的原生live输入同步这些字段。既有字段及202响应码保留。
+
+| 状态字段 | 类型 | 含义 |
+|---|---|---|
+| capture_stopped | bool | 采集已停止，识别或保存可能仍在进行 |
+| capture_error | string/null | 真实采集来源错误；ASR或保存错误不会标成采集缺音 |
+| processed_seconds | number | 当前采集段已送入识别处理的秒数，不包含此前续录段 |
+| lag_seconds | number | 当前段已保存但尚未处理的音频秒数，最小0 |
+| ready | bool | 本段处理与保存成功；失败固定false |
+| processing_phase | string | capturing/recognizing/finalizing/analysis/saving/done/error，依次表示采集、排空识别、尾句、分析复核、保存、完成、失败 |
+| failure_phase | string/null | 失败前处理阶段；正常过程为null |
+
+调用顺序：请求暂停→Windows可先收到202→持续消费状态→state=stopped且ready=true→允许按原会议续录或结束归档。手机还须满足capabilities.resume=true；state=error时先在电脑处理错误。
 
 ### 平台字幕：POST /api/subtitle/import
 

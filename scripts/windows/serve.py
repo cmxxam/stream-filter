@@ -7,6 +7,7 @@ from pathlib import Path
 import uvicorn
 
 from stream_filter.config import REPO_ROOT, load_config, load_user_env
+from stream_filter.platforms.windows.meeting_map import WindowsMeetingMap
 from stream_filter.platforms.windows.models import create_model_store
 from stream_filter.server.app import create_app
 from stream_filter.server.pairing import PairingConnection
@@ -49,6 +50,7 @@ def main():
             config,
             model_store=model_store,
             wait_for_pause=False,
+            meeting_map=WindowsMeetingMap(config),
             pairing_connection=PairingConnection(
                 host, args.port, "windows", "windows-source", guard_invitations=True
             ),

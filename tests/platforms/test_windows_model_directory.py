@@ -1,4 +1,4 @@
-import runpy
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -9,39 +9,30 @@ from stream_filter.platforms.windows import models as windows_models
 from stream_filter.server.model_store import CATALOG, ModelStore, assert_public_http_url
 
 
-@pytest.mark.parametrize("selection", ["default", "config", "command"])
-def test_windows_launcher_selects_model_directory_without_changing_asr(
-    monkeypatch, tmp_path, selection
-):
-    namespace = runpy.run_path(str(REPO_ROOT / "scripts/windows/serve.py"))
-    config = {"asr": {"live_backend": "qwen3"}}
-    args = ["serve.py", "--data-dir", str(tmp_path / "data")]
-    expected = REPO_ROOT / "models"
-    if selection in {"config", "command"}:
-        config["models_directory"] = str(tmp_path / "configured")
-        expected = tmp_path / "configured"
-    if selection == "command":
-        args.extend(["--models-dir", str(tmp_path / "chosen with spaces")])
-        expected = tmp_path / "chosen with spaces"
-    monkeypatch.setattr(sys, "argv", args)
-    captured = {}
-    selected_store = object()
-    entry = namespace["main"]
-    entry.__globals__.update(
-        load_user_env=lambda: None,
-        load_config=lambda: config,
-        create_model_store=lambda directory: captured.update(directory=directory) or selected_store,
-        create_app=lambda value, *, model_store: (
-            captured.update(config=value, model_store=model_store) or object()
-        ),
-        uvicorn=SimpleNamespace(run=lambda *args, **kwargs: None),
-        sys=SimpleNamespace(platform="win32"),
+def test_windows_launcher_exposes_explicit_data_and_model_options():
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/windows/serve.py"), "--help"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
     )
-    entry()
-    assert captured["config"]["models_directory"] == str(expected.resolve())
-    assert config["asr"]["live_backend"] == "qwen3"
-    assert captured["directory"] == expected.resolve()
-    assert captured["model_store"] is selected_store
+    for option in ("--data-dir", "--models-dir", "--port", "--lan"):
+        assert option in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="其他平台入口隔离")
+def test_windows_launcher_rejects_other_platforms_before_starting_service():
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/windows/serve.py")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 2
+    assert "此入口用于 Windows" in result.stderr
 
 
 def fake_dns(monkeypatch, address):

@@ -17,6 +17,7 @@ def build_capture():
         ROOT / "desktop/macos/Capture.swift",
         ROOT / "desktop/macos/ProcessAudio.swift",
         ROOT / "desktop/macos/Capture-Info.plist",
+        Path(__file__),
     ]
     if output.is_file() and all(output.stat().st_mtime >= s.stat().st_mtime for s in sources):
         print(f"capture 与源码一致，跳过重编: {output}")
@@ -28,6 +29,10 @@ def build_capture():
             "swiftc",
             "-parse-as-library",
             "-O",
+            "-file-prefix-map",
+            f"{ROOT}=.",
+            "-debug-prefix-map",
+            f"{ROOT}=.",
             "-target",
             f"{platform.machine()}-apple-macosx13.0",
             "-module-cache-path",
@@ -45,7 +50,7 @@ def build_capture():
             "-o",
             str(output),
         ],
-        env={**os.environ, "TMPDIR": str(temporary)},
+        env=dict(os.environ),
         check=True,
     )
     subprocess.run(["codesign", "--force", "--sign", "-", str(output)], check=True)
