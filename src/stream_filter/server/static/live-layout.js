@@ -7,7 +7,7 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
   shell.id = "live-shell";
   shell.innerHTML = `
     <section id="workspace-preparation" aria-labelledby="preparation-title">
-      <div class="preparation-heading"><div><h2 id="preparation-title">开始一场记录</h2><p>确认声音来源，其余设置可以按需修改。</p></div><div class="session-actions"><button data-workspace-drawer="settings">本场设置</button><button data-workspace-drawer="phone" id="prepare-phone">连接手机</button></div></div>
+      <div class="preparation-heading"><div><h2 id="preparation-title">开始一场记录</h2><p>确认声音来源，其余设置可以按需修改。</p></div><div class="session-actions"><button data-workspace-drawer="settings" id="prepare-settings">本场设置</button><button data-workspace-drawer="phone" id="prepare-phone">连接手机</button></div></div>
       <div class="input-navigation"><button data-input="live" aria-pressed="true">实时录制</button><details id="other-inputs"><summary>其他输入</summary><button data-input="file">处理已有录音</button><button data-input="subtitle">导入视频字幕</button><button data-input="browser">浏览器麦克风 · 兼容入口</button></details></div>
       <div id="workspace-destination"></div>
       <section id="input-live" class="input-page"><div id="source-configuration"></div><div id="prepare-start"></div></section>
@@ -63,6 +63,9 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
   $("session-setup").hidden = false;
   const profile = document.createElement("label"); profile.className = "setting-field"; profile.textContent = "阅读场景"; profile.append($("reading-profile"));
   $("meeting-guidance").querySelector("summary").after(profile);
+  const sceneActions = document.createElement("div"); sceneActions.className = "session-actions";
+  sceneActions.append($("scene-new"), $("scene-edit"), $("scene-delete"), $("scene-apply"));
+  profile.after(sceneActions, $("scene-status"));
   $("meeting-guidance").querySelector("summary").textContent = "内容引导";
   $("meeting-guidance").open = true;
   const topicCard = document.querySelector(".topic-card"); topicCard.open = false;
@@ -116,21 +119,25 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
 
   let drawer = null, drawerReturnFocus = null, input = "live", live = {state: "idle"};
   let paused = false, busyInput = false, archivedId = null, currentMeeting = null;
-  let readyForNext = true, lastRun = null;
+  let readyForNext = true, lastRun = null, touring = false;
   let currentInput = null, restoring = 0, stopping = false;
   let lastCapture = null;
   let micPending = false;
   const phaseNames = {starting: "准备中", listening: "正在录制", reconnecting: "恢复连接中", switching: "切换来源中", paused: "已暂停 · 可继续同一会议", stopping: "正在停止采集", processing: "正在处理尾句", saving: "正在保存", completed: "已归档", error: "录制或保存失败"};
   const drawerNames = {sentence: "句子详情", settings: "本场设置", phone: "连接手机副屏", diagnostics: "状态详情", source: "音源详情"};
+  const wideReading = window.matchMedia("(min-width: 1200px)");
   function tab(name, focus = false) {
+    const wide = wideReading.matches;
     for (const button of shell.querySelectorAll("[data-workspace-tab]")) {
       const selected = button.dataset.workspaceTab === name;
       button.setAttribute("aria-selected", String(selected)); button.tabIndex = selected ? 0 : -1;
-      $("workspace-" + button.dataset.workspaceTab).hidden = !selected;
+      // 宽屏补偿：三个阅读面板同屏并排（原文主栏 + 小结/结构副栏），页签仅作定位高亮。
+      $("workspace-" + button.dataset.workspaceTab).hidden = !selected && !wide;
       if (selected && focus) button.focus();
     }
     shell.dataset.tab = name;
   }
+  wideReading.addEventListener("change", () => tab(shell.dataset.tab || "transcript"));
   function closeDrawer(restoreFocus = true) {
     drawer = null; $("workspace-drawer").hidden = true; shell.classList.remove("drawer-open");
     shell.querySelectorAll("[data-workspace-drawer]").forEach(button => button.setAttribute("aria-expanded", "false"));
@@ -170,13 +177,13 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
     $("workspace-preparation").hidden = occupied || !readyForNext;
     const preparing = !$("workspace-preparation").hidden;
     shell.dataset.preparing = String(preparing);
-    $("workspace-content").hidden = preparing || pendingStart;
-    document.querySelector(".workspace-toolbar").hidden = preparing || pendingStart;
-    $("workspace-body").hidden = (preparing || pendingStart) && !drawer;
+    $("workspace-content").hidden = !touring && (preparing || pendingStart);
+    document.querySelector(".workspace-toolbar").hidden = !touring && (preparing || pendingStart);
+    $("workspace-body").hidden = !touring && (preparing || pendingStart) && !drawer;
     $("workspace-session").hidden = !occupied;
     $("workspace-completed").hidden = !archivedId || occupied || readyForNext;
     $("workspace-meeting-name").textContent = (pendingStart ? $("meeting-name").value : currentMeeting?.name) || "当前会议";
-    $("workspace-source-name").textContent = (browser || currentInput?.kind === "file" ? currentInput.name : live.device_name || live.name) || (busyInput ? "浏览器麦克风" : "声音来源待确认");
+    $("workspace-source-name").textContent = (browser || currentInput?.kind === "file" ? currentInput.name : live.device_name || live.name) || (busyInput ? "正在准备输入来源" : "声音来源待确认");
     $("workspace-phase").textContent = phaseNames[phase] || "正在处理已有材料";
     if (currentInput?.error) { $("live-error").hidden = false; $("live-error").textContent = currentInput.error; }
     const seconds = Number(currentInput && currentInput.kind !== "live" ? currentInput.seconds || 0 : live.seconds || 0);
@@ -197,7 +204,6 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
     }
     $("recording-quick-controls").hidden = !occupied;
     $("recording-quick-status").textContent = $("workspace-phase").textContent + " · " + $("workspace-elapsed").textContent;
-    $("compact-status").textContent = $("workspace-phase").textContent + " · " + $("workspace-source-name").textContent;
     const sourceInDrawer = active || resumable;
     $("workspace-source-help").textContent = browser ? "本场由最初启动的浏览器页面采集麦克风，可从任意电脑页面结束保存；此输入不支持暂停或切换音源。" : "录制中更换来源仍属于同一会议；实际设备以服务状态为准。";
     const settingsLocked = active || browser || currentInput?.kind === "file";
@@ -288,13 +294,14 @@ export function createLiveLayout({navigate, openMeeting, exportMeeting}) {
     (event.detail === "live" ? $("workspace-more") : document.querySelector("#app > header")).append(...actions);
   });
   document.addEventListener("workspace-tour-step", event => {
+    touring = true;
     tab(event.detail.tab || "transcript");
     if (event.detail.drawer) openDrawer(event.detail.drawer, false); else closeDrawer(false);
     if (event.detail.drawer === "source") { $("drawer-source").prepend(sources); $("drawer-source").append(originalStart); }
     $("workspace-correction").open = !!event.detail.correction;
     $("workspace-more").open = !!event.detail.more;
   });
-  document.addEventListener("workspace-tour-close", () => { closeDrawer(false); $("workspace-more").open = false; render(); });
+  document.addEventListener("workspace-tour-close", () => { touring = false; closeDrawer(false); $("workspace-more").open = false; render(); });
   function sync(settings) {
     restore().catch(() => {});
     summary();

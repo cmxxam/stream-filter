@@ -14,7 +14,7 @@ export function connectionGuide(markdown, info) {
     if (part.startsWith("### Windows")) return platform === "windows";
     if (part.startsWith("### Mac")) return platform === "macos";
     return true;
-  }).join("").replace(/\b8301\b/g, String(info?.port || 8301));
+  }).join("").replace(/\b(?:8301|8787)\b/g, String(info?.port || 8301));
 }
 
 export function createPairingConnection({openHelp}) {
@@ -50,6 +50,7 @@ export function createPairingConnection({openHelp}) {
   }
   async function refresh({clear = true} = {}) {
     if (clear) clearInvitation();
+    const previousChoice = info?.candidates.find(item => item.url === $("pairing-address").value.trim());
     try {
       const response = await fetch("/api/pairing/connection", {cache: "no-store"});
       if (!response.ok) throw Error("无法读取连接状态，请检查电脑服务并重试。");
@@ -59,7 +60,8 @@ export function createPairingConnection({openHelp}) {
       $("pairing-mode-detail").textContent = view.detail;
       $("pairing-port").textContent = `当前服务端口：${info.port}`;
       $("pairing-platform-note").textContent = info.server_platform === "macos" ?
-        "Mac桌面包目前仅本机访问；不要使用Windows启动命令开启该桌面包。" :
+        info.mode === "lan" ? "Mac局域网连接已开启，手机连接同一网络后扫码配对。" :
+        "Mac桌面包以 --lan 参数启动可开启手机配对；当前仅限本机访问。" :
         info.entry === "unreported" ? "请核对原启动入口，页面不能代替它修改监听。" :
         "开启方法见下方教程；本页面不会重启服务。";
       const options = $("pairing-addresses"), choices = $("pairing-choices"); options.replaceChildren(); choices.replaceChildren();
@@ -70,7 +72,10 @@ export function createPairingConnection({openHelp}) {
         button.onclick = () => {clearInvitation(); $("pairing-address").value = item.url; buttons();}; choices.append(button);
       }
       const input = $("pairing-address"); input.placeholder = `http://电脑IP:${info.port}`;
-      if (info.guarded && !info.candidates.some(item => item.url === input.value.trim())) input.value = "";
+      if (info.guarded && !info.candidates.some(item => item.url === input.value.trim())) {
+        const sameInterface = previousChoice ? info.candidates.filter(item => item.interface === previousChoice.interface) : [];
+        input.value = sameInterface.length === 1 ? sameInterface[0].url : "";
+      }
       if (!input.value && info.candidates.length === 1) input.value = info.candidates[0].url;
       $("pairing-status").textContent = view.enabled ? "选择地址后生成邀请；手机需连接同一可互通网络。" : view.detail;
       buttons(); await loadGuide(); return true;
@@ -82,8 +87,8 @@ export function createPairingConnection({openHelp}) {
       $("pairing-status").textContent = error.message; buttons(); return false;
     }
   }
-  $("pairing-form").addEventListener("submit", async event => {
-    event.preventDefault(); if (busy) return; busy = true; buttons(); clearInvitation();
+  async function generateCurrentInvitation() {
+    if (busy) return; busy = true; buttons(); clearInvitation();
     try {
       if (!await refresh({clear: false}) || !eligible()) return;
       const response = await fetch("/api/pairing/token", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -95,10 +100,13 @@ export function createPairingConnection({openHelp}) {
       timer = setTimeout(() => {clearInvitation(); $("pairing-status").textContent = "配对链接已过期，请重新生成。";}, result.expires_in * 1000);
     } catch (error) {clearInvitation(); $("pairing-status").textContent = error.message;}
     finally {busy = false; buttons();}
+  }
+  $("pairing-form").addEventListener("submit", event => {
+    event.preventDefault(); return generateCurrentInvitation();
   });
   $("pairing-address").addEventListener("input", () => {clearInvitation(); buttons();});
   $("pairing-mobile").addEventListener("change", clearInvitation);
-  $("pairing-refresh").onclick = async () => {if (busy) return; busy = true; buttons(); try {await refresh();} finally {busy = false; buttons();}};
+  $("pairing-refresh").onclick = generateCurrentInvitation;
   $("pairing-help").addEventListener("toggle", loadGuide);
   $("pairing-help-full").onclick = openHelp;
   $("pairing-revoke").onclick = async () => {

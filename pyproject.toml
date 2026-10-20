@@ -54,7 +54,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-stream_filter = ["server/static/*", "server/static/vendor/*", "server/static/themes/*.css", "server/static/themes/assets/*", "server/static/platforms/*.js", "server/static/platforms/macos/*.js"]
+stream_filter = ["server/static/*", "server/static/tutorial/*", "server/static/mobile/*", "server/static/vendor/*", "server/static/themes/*.css", "server/static/themes/assets/*", "server/static/platforms/*.js", "server/static/platforms/macos/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

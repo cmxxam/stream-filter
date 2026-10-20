@@ -15,6 +15,7 @@ from stream_filter.config import REPO_ROOT, load_config, load_user_env
 from stream_filter.decision.cascade_router import LEARNING_ACTION_INSTRUCTIONS
 from stream_filter.server.app import create_app, user_writable_models_root
 from stream_filter.server.model_store import ModelStore
+from stream_filter.server.pairing import PairingConnection
 
 
 async def serve(args):
@@ -26,6 +27,7 @@ async def serve(args):
         data_directory = args.data_dir.expanduser().resolve()
         config["meetings_directory"] = str(data_directory / "Meetings")
         config["asr"]["recording_directory"] = str(data_directory / "Recordings")
+        config["preferences_directory"] = str(data_directory / "Preferences")
     config["asr"]["backend"] = "faster-whisper"
     config["asr"]["backend_policy"] = "localagreement"
     config["session"]["meeting_topics"] = dict(config["session"]["topics"])
@@ -53,12 +55,17 @@ async def serve(args):
         config["llm"][args.mode]["model"] = args.model
     if args.ollama_url:
         config["llm"]["ollama"]["host"] = args.ollama_url
-    app = create_app(config, enable_summary=args.mode != "off")
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", args.port))
+    host = "0.0.0.0" if args.lan else "127.0.0.1"
+    listener.bind((host, args.port))
     listener.listen()
     port = listener.getsockname()[1]
+    app = create_app(
+        config,
+        enable_summary=args.mode != "off",
+        pairing_connection=PairingConnection(host, port, "macos", "desktop", True),
+    )
     server = uvicorn.Server(
         uvicorn.Config(
             app,
@@ -92,6 +99,7 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--ollama-url")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--lan", action="store_true", help="允许同一局域网的手机通过配对访问")
     parser.add_argument("--data-dir", type=Path)
     args = parser.parse_args()
     if args.mode == "off" and args.model:

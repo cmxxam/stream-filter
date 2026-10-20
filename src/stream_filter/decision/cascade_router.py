@@ -1,7 +1,13 @@
+import re
 from dataclasses import dataclass, field
 
 from stream_filter.decision.laya_engine import LayaEngine
-from stream_filter.decision.prompt_builder import build_prefix, build_sequence, serialize_state
+from stream_filter.decision.prompt_builder import (
+    PromptBudgetError,
+    build_prefix,
+    build_sequence,
+    serialize_state,
+)
 from stream_filter.decision.types import DecisionResult, Question
 
 # 信息密度 0-10 级量表，level 序号即分值。描述要能互相区分——太短会让模型
@@ -150,13 +156,129 @@ class CascadeRouter:
     ) -> SegmentDecision:
         context = context or {}
         state, questions = self.prepare(text, topics, context)
-        result = self.evaluate(state, questions)
+        result = self.evaluate_prepared(state, questions, context)
+        if result.engine_notes.get("body_batched"):
+            state = {**state, "正文分批": len(result.engine_notes["batches"])}
         topic_o = result.outcome("topic")
         density_o = result.outcome("density")
         action_o = result.outcome("action")
 
         return self.classify(
             topics, effective, context, state, result, topic_o, density_o, action_o
+        )
+
+    def evaluate_prepared(self, state, questions, context):
+        text = state["body"]
+        session = self.engine.session
+        room = self._body_room(questions)
+        body_tokens = len(session.tok.encode(serialize_state({"body": text})))
+        if body_tokens <= room:
+            result = self.evaluate(state, questions)
+        else:
+            # 正文超出模型输入预算：沿句子边界分批推理后聚合，
+            # 全部正文保留在某个批次里，不截断、不丢弃、不抬高 max_len。
+            result = self._evaluate_batched(text, questions, context, room)
+        return result
+
+    def _body_room(self, questions) -> int:
+        """三题共享同一输入序列，正文可用预算取各题剩余空间的最小值。"""
+        session = self.engine.session
+        return min(
+            session.max_len
+            - len(build_prefix(session.tok, question.normalized(), session.head_max_len)[0])
+            - 1
+            for question in questions.values()
+        )
+
+    def _split_body(self, text: str, room: int) -> list[str]:
+        """保留句子边界；长句按实际 token 预算切分，每批完整保留原文字符。"""
+        tok = self.engine.session.tok
+
+        def fits(body):
+            return len(tok.encode(serialize_state({"body": body}))) <= room
+
+        sentences = re.split(r"(?<=[。！？；!?;\n])|(?<=\.)(?=\s|$)", text)
+        batches: list[str] = []
+        current = ""
+        for sentence in sentences:
+            if fits(current + sentence):
+                current += sentence
+                continue
+            if current:
+                batches.append(current)
+                current = ""
+            while not fits(sentence):
+                left, right = 0, len(sentence)
+                while left < right:
+                    middle = (left + right + 1) // 2
+                    if fits(sentence[:middle]):
+                        left = middle
+                    else:
+                        right = middle - 1
+                if not left:
+                    raise PromptBudgetError(
+                        "当前问题的正文预算不足以容纳一个字符；请缩短场景或规则"
+                    )
+                batches.append(sentence[:left])
+                sentence = sentence[left:]
+            current = sentence
+        if current:
+            batches.append(current)
+        return batches
+
+    def _evaluate_batched(self, text: str, questions, context: dict, room: int) -> DecisionResult:
+        """分批推理：话题取置信度最高的批次，密度取最高分批，行动项取 P(true) 最高的批。"""
+        background = context.get("previous_context") or ""
+        batches = self._split_body(text, room)
+        outcomes = []
+        latency = 0.0
+        usage: dict = {}
+        per_batch = []
+        for index, chunk in enumerate(batches):
+            state_i = {"body": chunk}
+            if index == 0 and background:
+                state_i = self._with_previous(state_i, questions, background)
+            # 使用当前路由的判断流程，混合模式的逐题兜底也在每一批执行。
+            result = self.evaluate(state_i, questions)
+            outcomes.append(result.outcomes)
+            latency += result.latency_ms
+            usage.update(result.prompt_usage)
+            action = result.outcomes["action"]
+            per_batch.append(
+                {
+                    "batch": index + 1,
+                    "chars": len(chunk),
+                    "topic": result.outcomes["topic"].answer,
+                    "density": result.outcomes["density"].answer,
+                    "action_p_true": action.probabilities[1 if action.qtype == "noul" else 0],
+                    "latency_ms": result.latency_ms,
+                    "prompt_usage": result.prompt_usage,
+                    "engine_notes": result.engine_notes,
+                }
+            )
+        topic_o = max((o["topic"] for o in outcomes), key=lambda o: o.confidence)
+        density_o = max((o["density"] for o in outcomes), key=lambda o: float(o.answer))
+        action_o = max(
+            (o["action"] for o in outcomes),
+            key=lambda o: float(o.probabilities[1 if o.qtype == "noul" else 0]),
+        )
+        return DecisionResult(
+            outcomes={"topic": topic_o, "density": density_o, "action": action_o},
+            latency_ms=latency,
+            prompt_usage={**usage, "body_batches": len(batches)},
+            engine_notes={
+                "body_batched": True,
+                "batches": per_batch,
+                "decision_engine": per_batch[0]["engine_notes"].get("decision_engine", "laya"),
+                "rescued": sorted(
+                    {
+                        name
+                        for batch in per_batch
+                        for name in batch["engine_notes"].get("rescued", [])
+                    }
+                ),
+                "reason": "正文与场景超出单次输入预算，按句子边界分批推理并聚合",
+            },
         )
 
     def evaluate(self, state, questions):
@@ -279,6 +401,7 @@ class CascadeRouter:
         details = {
             "decision_policy": "scene_constraints_v3",
             "prompt_usage": result.prompt_usage,
+            "engine_notes": result.engine_notes,
             "scene_input": raw["scene"],
             "review_required": raw["review_required"],
             "probabilities": {

@@ -5,10 +5,13 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from build_capture import build_capture
 from huggingface_hub import snapshot_download
+
+from stream_filter.config import load_yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build/macos/desktop"
@@ -17,6 +20,8 @@ BUILD = ROOT / "build/macos/desktop"
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--reuse-runtime", action="store_true")
+    parser.add_argument("--output-dir", type=Path, default=BUILD)
+    parser.add_argument("--laya-model-dir", type=Path, default=ROOT / "models/fp16")
     parser.add_argument(
         "--bundle-models",
         action="store_true",
@@ -25,6 +30,10 @@ def main():
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise RuntimeError("macOS 应用构建需要 macOS")
+    release = load_yaml(ROOT / "config/release.yaml")
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    if release["version"] != project["version"]:
+        raise ValueError("发布版本与项目版本不一致")
     capture = build_capture()
     BUILD.mkdir(parents=True, exist_ok=True)
     command = [
@@ -56,7 +65,7 @@ def main():
         "--add-data",
         f"{ROOT / 'docs/user-changes.md'}:help",
         "--add-data",
-        f"{ROOT / 'models/fp16'}:models/fp16",
+        f"{args.laya_model_dir.resolve()}:models/fp16",
         "--hidden-import",
         "tiktoken_ext.openai_public",
         # WhisperLiveKit 在模块初始化时依赖 torch。
@@ -134,7 +143,7 @@ def main():
             raise FileNotFoundError("尚未构建应用运行环境")
     else:
         subprocess.run(command, cwd=ROOT, check=True)
-    app = BUILD / "Stream Filter.app"
+    app = args.output_dir.expanduser().resolve() / "Stream Filter.app"
     if app.exists():
         shutil.rmtree(app)
     executable = app / "Contents/MacOS/StreamFilter"
@@ -159,7 +168,7 @@ def main():
     help_directory.mkdir()
     for filename in ("user-guide.md", "components.md", "user-changes.md"):
         shutil.copy2(ROOT / "docs" / filename, help_directory / filename)
-    temp = BUILD / "compiler-temp"
+    temp = Path(os.environ.get("STREAM_FILTER_COMPILER_TEMP", str(BUILD / "compiler-temp")))
     temp.mkdir(exist_ok=True)
     environment = {
         **os.environ,
@@ -191,8 +200,8 @@ def main():
         "CFBundleIdentifier": "org.streamfilter.desktop",
         "CFBundleName": "Stream Filter",
         "CFBundleDisplayName": "Stream Filter",
-        "CFBundleVersion": "5",
-        "CFBundleShortVersionString": "0.3.1",
+        "CFBundleVersion": str(release["build"]),
+        "CFBundleShortVersionString": release["version"],
         "CFBundlePackageType": "APPL",
         "LSMinimumSystemVersion": "14.2",
         "NSMicrophoneUsageDescription": "用于实时转写会议音频。",

@@ -155,6 +155,9 @@ class JevEngine:
 
 
 class JevCascadeRouter(CascadeRouter):
+    def evaluate_prepared(self, state, questions, context):
+        return self.evaluate(state, questions)
+
     def _with_previous(self, state, questions, background):
         return {**state, "指代背景": background}
 

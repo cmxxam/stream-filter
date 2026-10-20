@@ -9,6 +9,13 @@ from stream_filter.server.pairing import COOKIE_NAME, PairingManager
 
 PUBLIC_PATHS = {"/pair", "/static/pair.js", "/static/style.css", "/api/pairing/status"}
 LOCAL_PATHS = {
+    "/ws/audio",
+    "/api/settings",
+    "/api/settings/key",
+    "/api/models",
+    "/api/asr/engine",
+    "/api/context",
+    "/api/strength",
     "/api/pairing/token",
     "/api/pairing/revoke",
     "/api/pairing/addresses",
@@ -18,10 +25,14 @@ LOCAL_PATHS = {
     "/api/audio/sources",
     "/api/audio/permission",
     "/api/audio/live",
+    "/api/audio/pause",
+    "/api/audio/scope",
+    "/api/subtitle/import",
     "/api/audio/response-policy",
     "/api/online-services",
     "/api/online-services/test",
     "/api/profile",
+    "/api/scenes",
     "/docs",
     "/docs/oauth2-redirect",
     "/openapi.json",
@@ -63,7 +74,7 @@ class PairingMiddleware:
             await self.reject(scope, receive, send, 403, "拒绝跨来源访问")
             return
         local = is_local_connection(connection)
-        if path in LOCAL_PATHS and not local:
+        if (path in LOCAL_PATHS or path.startswith("/api/scenes/")) and not local:
             await self.reject(scope, receive, send, 403, "此操作只能在电脑本机执行")
             return
         public = scope["type"] == "http" and (
