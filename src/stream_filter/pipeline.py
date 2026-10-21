@@ -347,14 +347,19 @@ class FilterPipeline:
         await self._decide(job.text, job.source_ids, job.context, job.spans, job.enqueued_at)
 
     async def _run_preview_job(self, job: PreviewJob) -> None:
-        # 取出即消费；同一发言的后续 partial 另建任务。完成的推理无条件发布——
-        # 它对应 job 里定格的文字版本（revision），新文字由下一个任务接替，
-        # 不因持续到来的新字而无限推迟首次分析
+        # 同一发言的后续 partial 另建任务，完成结果保留对应的文字版本。
+        # 持续发言时仍发布已完成分析，已确认或切换发言后停止接收旧预览。
         job.consumed = True
         if self._pending_preview_job is job:
             self._pending_preview_job = None
         decision = await self._evaluate(job.text, job.context)
-        if job.cancelled or job.context["version"] != self.context_version:
+        current = self.current_preview
+        if (
+            job.cancelled
+            or job.context["version"] != self.context_version
+            or current is None
+            or current["preview_id"] != job.preview_id
+        ):
             return
         event = {
             **job.event,
@@ -373,7 +378,8 @@ class FilterPipeline:
                 "request_to_publish_ms": (time.monotonic() - job.enqueued_at) * 1000,
             },
         }
-        self.current_preview = event
+        if current["preview_revision"] == job.revision:
+            self.current_preview = event
         self.partial_log.append(event)
         self.bus.publish(event)
 
